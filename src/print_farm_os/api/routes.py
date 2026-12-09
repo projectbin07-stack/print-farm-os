@@ -85,8 +85,11 @@ def get_settings(s: Session = DB) -> dict[str, Any]:
 
 
 @router.put("/settings", tags=["system"])
-def put_settings(body: schemas.SettingsBody, s: Session = DB) -> dict[str, Any]:
-    return asdict(settings_svc.update(s, body.values))
+def put_settings(body: schemas.SettingsBody, request: Request, s: Session = DB) -> dict[str, Any]:
+    result = asdict(settings_svc.update(s, body.values))
+    s.commit()
+    state(request).hub.refresh_settings()
+    return result
 
 
 # -- printers -----------------------------------------------------------------------------------

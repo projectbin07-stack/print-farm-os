@@ -173,3 +173,37 @@ def test_websocket_snapshot(client: TestClient) -> None:
     with client.websocket_connect("/api/v1/ws") as ws:
         msg = ws.receive_json()
         assert msg["type"] == "snapshot" and len(msg["statuses"]) == 1
+
+
+def test_webhook_receives_warning_events(client: TestClient) -> None:
+    import json
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    got: list[dict] = []
+
+    class Sink(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Sink)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        assert (
+            client.put("/api/v1/settings", json={"values": {"webhook_url": url}}).status_code == 200
+        )
+        pid = client.post("/api/v1/printers", json=PRINTER).json()["id"]
+        client.delete(f"/api/v1/printers/{pid}/trust")  # records a warning event
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not got:
+            time.sleep(0.02)
+        assert [e["kind"] for e in got] == ["printer.trust_cleared"]  # info events not sent
+    finally:
+        server.shutdown()

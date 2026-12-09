@@ -18,6 +18,7 @@ from ..services import events as event_svc
 from ..services import maintenance
 from ..services.registry import has_chamber_sensor
 from .bambu.client import BambuConnection
+from .notify import WebhookNotifier
 from .recorder import record_transition
 from .status import Link, PrinterStatus, StatusDelta
 from .trust import TrustStore
@@ -69,6 +70,8 @@ class LiveHub:
         self._pending: dict[int, asyncio.TimerHandle] = {}
         self._maintenance_task: asyncio.Task[None] | None = None
         self._connect_enabled = True
+        self._webhook_url = ""
+        self.notifier = WebhookNotifier(lambda: self._webhook_url)
         event_svc.listeners.append(self._on_event)
 
     # -- lifecycle ----------------------------------------------------------------------------
@@ -76,6 +79,7 @@ class LiveHub:
     async def start(self, connect: bool = True) -> None:
         self._loop = asyncio.get_running_loop()
         self._connect_enabled = connect
+        self.refresh_settings()
         with self.db.session() as s:
             printers = list(s.query(Printer))
             for p in printers:
@@ -95,6 +99,14 @@ class LiveHub:
         await asyncio.gather(*(asyncio.to_thread(c.stop) for c in conns))
         with contextlib.suppress(ValueError):
             event_svc.listeners.remove(self._on_event)
+        await asyncio.to_thread(self.notifier.close)
+
+    def refresh_settings(self) -> None:
+        """Re-read settings the hub uses (the webhook URL); called after they change."""
+        from ..services import settings as settings_svc
+
+        with self.db.session() as s:
+            self._webhook_url = settings_svc.get(s).webhook_url
 
     def _initial_status(self, p: Printer) -> PrinterStatus:
         if not self._connect_enabled and p.connection_kind != "manual":
@@ -255,17 +267,17 @@ class LiveHub:
                 self._subscribers.discard(q)  # a stalled client is dropped, not waited for
 
     def _on_event(self, ev: Event) -> None:
-        payload = {
-            "type": "event",
-            "event": {
-                "id": ev.id,
-                "ts": ev.ts.isoformat() if ev.ts else None,
-                "level": ev.level,
-                "kind": ev.kind,
-                "printer_id": ev.printer_id,
-                "message": ev.message,
-            },
+        event: dict[str, Any] = {
+            "id": ev.id,
+            "ts": ev.ts.isoformat() if ev.ts else None,
+            "level": ev.level,
+            "kind": ev.kind,
+            "printer_id": ev.printer_id,
+            "message": ev.message,
+            "simulated": bool((ev.data or {}).get("simulated")),
         }
+        self.notifier.notify(event)
+        payload = {"type": "event", "event": event}
         loop = self._loop
         if loop is None:
             return
