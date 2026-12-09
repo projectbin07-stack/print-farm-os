@@ -175,6 +175,8 @@ export interface Job {
   print_time_min: number | null;
   estimated_min: number | null;
   filament_g: number | null;
+  /** The job's own grams per copy, if set (filament_g falls back to the file's figure). */
+  filament_g_override: number | null;
   materials: string[];
   /** Spools the job's sliced file asks for (MATERIAL:#RRGGBB); empty without a file analysis. */
   file_materials: string[];
@@ -191,6 +193,7 @@ export interface JobBody {
   priority: number;
   due_at: string | null;
   print_time_min: number | null;
+  filament_g: number | null;
   materials: string[];
   printer_models: string[];
   notes: string;

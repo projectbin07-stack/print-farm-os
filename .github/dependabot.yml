@@ -8,6 +8,10 @@ updates:
     directory: /frontend
     schedule:
       interval: monthly
+    ignore:
+      # Major upgrades (TypeScript, Vite, vitest, React) are done by hand, not by bot PRs.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

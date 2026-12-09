@@ -45,6 +45,7 @@ class SimPrint:
     layers: int
     grams: float
     fail_at: float | None = None  # progress fraction at which it fails
+    slot: int | None = None  # AMS slot to print from (unit chosen by the printer); None: random
 
 
 @dataclass
@@ -174,8 +175,12 @@ class SimPrinter:
                 self.clear_plate()
                 nxt = self.queue.pop(0)
                 if self.loop_queue:
-                    self.queue.append(SimPrint(nxt.name, nxt.minutes, nxt.layers, nxt.grams))
-                self.start_print(nxt, (self.rng.randrange(max(1, self.ams_units)), 0))
+                    self.queue.append(
+                        SimPrint(nxt.name, nxt.minutes, nxt.layers, nxt.grams, slot=nxt.slot)
+                    )
+                unit = self.rng.randrange(max(1, self.ams_units))
+                slot = nxt.slot if nxt.slot is not None else self.rng.randrange(4)
+                self.start_print(nxt, (unit, slot))
 
     def _consume(self, grams: float) -> None:
         if self.tray_now == 254 or not self.ams_units:

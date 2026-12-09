@@ -92,7 +92,7 @@ def _finish_run(
     run.progress_pct = st.progress_pct if st.progress_pct is not None else run.progress_pct
     run.errors = [{"code": e.code, "severity": e.severity} for e in st.errors]
     job = run.job
-    file_g = job.file.filament_g if job is not None and job.file is not None else None
+    file_g = job_svc.filament_per_copy(job) if job is not None else None
     if outcome == "success":
         run.filament_g = file_g
     elif file_g is not None and run.progress_pct is not None:

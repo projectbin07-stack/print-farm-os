@@ -163,6 +163,8 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String(16), default="queued")
     # Overrides when no file analysis exists: minutes, and spools like ["PLA:#161616"]
     print_time_min: Mapped[float | None] = mapped_column(Float, default=None)
+    # Filament per copy in grams, for jobs without a sliced file (or to override its figure).
+    filament_g: Mapped[float | None] = mapped_column(Float, default=None)
     materials: Mapped[list[Any]] = mapped_column(default=list)
     # Restrict to these registry printer models; empty means any.
     printer_models: Mapped[list[Any]] = mapped_column(default=list)

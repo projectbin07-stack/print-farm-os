@@ -52,6 +52,7 @@ interface JobFormState {
   priority: string;
   due_at: string;
   print_time_min: string;
+  filament_g: string;
   materials: string;
   printer_models: string[];
   notes: string;
@@ -67,6 +68,7 @@ function toForm(job: Job | null, fileId: number | null, files: PrintFile[] | und
       priority: String(job.priority),
       due_at: isoToLocalInput(job.due_at),
       print_time_min: job.print_time_min != null ? String(job.print_time_min) : '',
+      filament_g: job.filament_g_override != null ? String(job.filament_g_override) : '',
       materials: job.materials.join(', '),
       printer_models: job.printer_models,
       notes: job.notes,
@@ -81,6 +83,7 @@ function toForm(job: Job | null, fileId: number | null, files: PrintFile[] | und
     priority: '0',
     due_at: '',
     print_time_min: '',
+    filament_g: '',
     materials: '',
     printer_models: [],
     notes: '',
@@ -145,6 +148,7 @@ export function JobForm({
       priority: Number(f.priority) || 0,
       due_at: localInputToIso(f.due_at),
       print_time_min: parseOptionalNumber(f.print_time_min),
+      filament_g: parseOptionalNumber(f.filament_g),
       materials: materialList,
       printer_models: f.printer_models,
       notes: f.notes,
@@ -207,6 +211,9 @@ export function JobForm({
           </Field>
           <Field label="Print time (min)" hint={selectedFile?.print_time_s ? `Overrides the file’s ${formatDuration(selectedFile.print_time_s / 60)}.` : f.file_id ? 'Optional with a sliced file.' : 'Required without a file.'}>
             {(p) => <input {...p} className="input tnum" inputMode="decimal" value={f.print_time_min} onChange={(e) => set('print_time_min', e.target.value)} />}
+          </Field>
+          <Field label="Filament per copy (g)" hint={selectedFile?.filament_g ? `Overrides the file’s ${Math.round(selectedFile.filament_g)} g.` : 'Optional. Used for filament and cost figures when there is no sliced file.'}>
+            {(p) => <input {...p} className="input tnum" inputMode="decimal" value={f.filament_g} onChange={(e) => set('filament_g', e.target.value)} />}
           </Field>
           <Field label="Materials" error={badMaterial ? `“${badMaterial}” must look like PLA or PLA:#161616` : null} hint="Comma-separated, e.g. PLA:#161616, PETG">
             {(p) => <input {...p} className="input mono" value={f.materials} onChange={(e) => set('materials', e.target.value)} placeholder="PLA:#161616" />}

@@ -49,6 +49,20 @@ def run_cost(run: PrintRun, hours: float, settings: settings_svc.FarmSettings) -
     }
 
 
+def run_material(r: PrintRun) -> str:
+    """Main material of a run: the job's first listed spool, else its file's, else unknown."""
+    job = r.job
+    if job is None:
+        return "unknown"
+    if job.materials:
+        return str(job.materials[0]).split(":")[0].upper()
+    if job.file is not None and job.file.analysis:
+        types = (job.file.analysis.get("metadata") or {}).get("filament_type") or []
+        if types:
+            return str(types[0]).upper()
+    return "unknown"
+
+
 def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     lo = now - timedelta(days=days)
@@ -100,14 +114,8 @@ def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str
             grams = r.filament_g or 0.0
             row["filament_g"] += grams
             d["filament_g"] += grams
-            if r.job is not None and r.job.file is not None and r.job.file.analysis:
-                types = (r.job.file.analysis.get("metadata") or {}).get("filament_type") or []
-                if types:
-                    material_g[str(types[0]).upper()] += grams
-                else:
-                    material_g["unknown"] += grams
-            elif grams:
-                material_g["unknown"] += grams
+            if grams:
+                material_g[run_material(r)] += grams
             c = run_cost(r, (end - r.started_at).total_seconds() / 3600.0, fs)
             for k in cost:
                 cost[k] += c[k]

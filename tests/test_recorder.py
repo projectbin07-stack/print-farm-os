@@ -202,3 +202,20 @@ def test_filament_is_charged_to_the_active_spool_when_the_ams_gives_no_percentag
         ],
     )
     assert sp.remaining_g == 460.0
+
+
+def test_job_level_filament_estimate_is_used_without_a_file(s: Session) -> None:
+    pid = add_printer(s)
+    jid = job_svc.create(
+        s, job_svc.JobInput(name="manual", print_time_min=30, materials=["PLA"], filament_g=25.0)
+    ).id
+    run_seq(
+        s,
+        [
+            st(pid, Activity.IDLE, None),
+            st(pid, Activity.PRINTING, "manual"),
+            st(pid, Activity.FINISHED, "manual"),
+        ],
+    )
+    run = s.scalars(select(PrintRun)).one()
+    assert run.job_id == jid and run.filament_g == 25.0

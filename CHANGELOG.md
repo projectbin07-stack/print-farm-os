@@ -48,6 +48,9 @@ First release. The Bambu Lab LAN integration has been tested against the bundled
   - CSV and HTML reports, with simulated runs labelled.
 - **Event log** with acknowledgement and a live WebSocket stream. **Webhook notifications** POST
   warning and error events as JSON from a background worker with a timeout.
+- **Per-job filament estimate** for jobs without a sliced file, used for spool consumption,
+  material totals and cost. Analytics counts finished runs with no recorded weight instead of
+  treating them as zero.
 - **Web interface:** a React and TypeScript single-page app served by the backend.
 - **REST API** under `/api/v1` with an OpenAPI document (`docs/openapi.json`, checked in CI) and
   interactive docs at `/api/docs`.

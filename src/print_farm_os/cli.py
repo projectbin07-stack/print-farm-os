@@ -78,6 +78,8 @@ DEMO_PRINTERS = [
     ("A1-1", "a1", "03919DEMO000003", 1, 0.0),
     ("A1-mini-1", "a1-mini", "0309DDEMO000004", 1, 0.1),
 ]
+# Default simulator AMS palette (sim/printer.py): slot -> spool.
+DEMO_SLOTS = {"PLA:#161616": 0, "PLA:#FFFFFF": 1, "PETG:#0A6CFF": 2, "PLA:#F2754E": 3}
 DEMO_JOBS = [
     # (name, minutes, layers, grams, copies, materials, due in hours)
     ("cable-clip-x24", 95, 160, 38, 6, ["PLA:#161616"], 20),
@@ -130,7 +132,10 @@ async def _demo(args: argparse.Namespace) -> None:
         sim.loop_queue = True
         for k in range(len(DEMO_JOBS)):
             name, minutes, layers, grams, *_ = DEMO_JOBS[(i + k) % len(DEMO_JOBS)]
-            sim.queue.append(SimPrint(name, minutes, layers, grams))
+            # Print from the AMS slot holding the job's colour in the simulator's palette.
+            spool = DEMO_JOBS[(i + k) % len(DEMO_JOBS)][5][0].upper()
+            slot = DEMO_SLOTS.get(spool)
+            sim.queue.append(SimPrint(name, minutes, layers, grams, slot=slot))
     farm = SimFarm(sims, speed=args.speed, tick_s=1.0)
     await farm.start()
 
@@ -164,13 +169,14 @@ async def _demo(args: argparse.Namespace) -> None:
             )
         if not existing:
             now = datetime.now(timezone.utc)
-            for name, minutes, _l, _g, copies, mats, due in DEMO_JOBS:
+            for name, minutes, _l, grams, copies, mats, due in DEMO_JOBS:
                 job_svc.create(
                     s,
                     job_svc.JobInput(
                         name=name,
                         copies=copies,
                         print_time_min=minutes,
+                        filament_g=float(grams),
                         materials=mats,
                         due_at=now + timedelta(hours=due) if due else None,
                     ),

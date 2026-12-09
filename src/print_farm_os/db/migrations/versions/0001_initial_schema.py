@@ -2,7 +2,7 @@
 
 Revision ID: 0001
 Revises: 
-Create Date: 2026-12-09 09:49:31.611800
+Create Date: 2026-12-09 10:31:37.263662
 """
 
 from __future__ import annotations
@@ -144,6 +144,7 @@ def upgrade() -> None:
     sa.Column('due_at', print_farm_os.db.models.UTCDateTime(), nullable=True),
     sa.Column('status', sa.String(length=16), nullable=False),
     sa.Column('print_time_min', sa.Float(), nullable=True),
+    sa.Column('filament_g', sa.Float(), nullable=True),
     sa.Column('materials', sa.JSON(), nullable=False),
     sa.Column('printer_models', sa.JSON(), nullable=False),
     sa.Column('notes', sa.Text(), nullable=False),

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from print_farm_os.db.models import PrintRun
 from print_farm_os.services import analytics
+from print_farm_os.services import jobs as job_svc
 from print_farm_os.services import settings as settings_svc
 
 from .conftest import T0, add_printer
@@ -93,3 +94,23 @@ def test_runs_without_filament_are_counted_not_treated_as_zero(s: Session) -> No
     d = analytics.summary(s, days=1, now=T0 + timedelta(hours=2))
     assert d["totals"]["runs_without_filament"] == 1
     assert d["per_printer"][0]["runs_without_filament"] == 1
+
+
+def test_material_comes_from_job_when_there_is_no_file(s: Session) -> None:
+    pid = add_printer(s)
+    job = job_svc.create(
+        s, job_svc.JobInput(name="m", print_time_min=30, materials=["PETG:#0A6CFF"])
+    )
+    s.add(
+        PrintRun(
+            printer_id=pid,
+            job_id=job.id,
+            started_at=T0,
+            ended_at=T0 + timedelta(hours=1),
+            outcome="success",
+            filament_g=12.0,
+        )
+    )
+    s.flush()
+    d = analytics.summary(s, days=1, now=T0 + timedelta(hours=2))
+    assert [(m["material"], m["grams"]) for m in d["material_g"]] == [("PETG", 12.0)]

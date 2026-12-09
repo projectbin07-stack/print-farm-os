@@ -26,6 +26,7 @@ class JobInput:
     priority: int = 0
     due_at: datetime | None = None
     print_time_min: float | None = None
+    filament_g: float | None = None
     materials: list[str] = field(default_factory=list)
     printer_models: list[str] = field(default_factory=list)
     notes: str = ""
@@ -56,6 +57,8 @@ def _validate(s: Session, data: JobInput) -> None:
         raise NotFound(f"order {data.order_id} not found")
     if data.print_time_min is not None and data.print_time_min <= 0:
         raise ServiceError("print_time_min must be positive")
+    if data.filament_g is not None and not 0 < data.filament_g <= 20_000:
+        raise ServiceError("filament_g must be between 0 and 20000")
     for m in data.materials:
         if not _SPOOL.match(m):
             raise ServiceError(f"material {m!r} must look like PLA or PLA:#161616")
@@ -78,6 +81,7 @@ def create(s: Session, data: JobInput) -> Job:
         priority=data.priority,
         due_at=data.due_at,
         print_time_min=data.print_time_min,
+        filament_g=data.filament_g,
         materials=list(data.materials),
         printer_models=[printer_spec(k).key for k in data.printer_models],  # type: ignore[union-attr]
         notes=data.notes,
@@ -100,6 +104,7 @@ def update(s: Session, job_id: int, data: JobInput) -> Job:
     job.priority = data.priority
     job.due_at = data.due_at
     job.print_time_min = data.print_time_min
+    job.filament_g = data.filament_g
     job.materials = list(data.materials)
     job.printer_models = list(data.printer_models)
     job.notes = data.notes
@@ -197,6 +202,15 @@ def file_materials(job: Job) -> list[str]:
     return out
 
 
+def filament_per_copy(job: Job) -> float | None:
+    """Grams per copy: the job's own figure, else its sliced file's, else unknown."""
+    if job.filament_g:
+        return job.filament_g
+    if job.file is not None and job.file.filament_g:
+        return job.file.filament_g
+    return None
+
+
 def to_dict(job: Job) -> dict[str, Any]:
     return {
         "id": job.id,
@@ -212,7 +226,8 @@ def to_dict(job: Job) -> dict[str, Any]:
         "status": job.status,
         "print_time_min": job.print_time_min,
         "estimated_min": estimated_minutes(job),
-        "filament_g": job.file.filament_g if job.file else None,
+        "filament_g": filament_per_copy(job),
+        "filament_g_override": job.filament_g,
         "materials": job.materials,
         "file_materials": file_materials(job),
         "printer_models": job.printer_models,

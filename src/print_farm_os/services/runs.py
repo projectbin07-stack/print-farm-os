@@ -61,8 +61,8 @@ def add_manual(
     if outcome not in ("success", "failed", "cancelled"):
         raise ServiceError("outcome must be success, failed or cancelled")
     job: Job | None = job_svc.get(s, job_id) if job_id else None
-    if filament_g is None and job is not None and job.file is not None and outcome == "success":
-        filament_g = job.file.filament_g
+    if filament_g is None and job is not None and outcome == "success":
+        filament_g = job_svc.filament_per_copy(job)
     run = PrintRun(
         printer_id=p.id,
         job_id=job_id,

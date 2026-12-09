@@ -42,6 +42,7 @@ class JobBody(_Body):
     priority: int = 0
     due_at: datetime | None = None
     print_time_min: float | None = None
+    filament_g: float | None = Field(default=None, description="grams per copy, if no file")
     materials: list[str] = []
     printer_models: list[str] = []
     notes: str = ""

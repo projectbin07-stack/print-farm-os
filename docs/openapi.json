@@ -3,7 +3,7 @@
  "info": {
   "title": "Print Farm OS",
   "description": "Local-first print farm management. All endpoints are under /api/v1.",
-  "version": "0.1.0.dev0"
+  "version": "0.1.0"
  },
  "paths": {
   "/api/v1/health": {
@@ -2411,6 +2411,18 @@
        }
       ],
       "title": "Print Time Min"
+     },
+     "filament_g": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filament G",
+      "description": "grams per copy, if no file"
      },
      "materials": {
       "items": {
