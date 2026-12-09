@@ -176,6 +176,8 @@ export interface Job {
   estimated_min: number | null;
   filament_g: number | null;
   materials: string[];
+  /** Spools the job's sliced file asks for (MATERIAL:#RRGGBB); empty without a file analysis. */
+  file_materials: string[];
   printer_models: string[];
   notes: string;
   created_at: string;
@@ -379,6 +381,8 @@ export interface Analytics {
     filament_g: number;
     jobs_done: number;
     simulated_runs: number;
+    /** Finished runs with no filament figure; their filament is not in filament_g. */
+    runs_without_filament: number;
   };
   cost: { material: number; electricity: number; machine: number; total: number };
   per_printer: {

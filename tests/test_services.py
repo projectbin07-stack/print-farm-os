@@ -134,6 +134,9 @@ def test_sliced_3mf_is_analysed_with_gcode_insight(s: Session, tmp_path: Path) -
     summary = file_svc.summary(pf)
     assert len(summary["materials"]) == 2 and summary["tool"].startswith("gcode-insight 0.4")
     assert "layers" not in pf.analysis  # per-layer data is not kept in the database
+    job = job_svc.create(s, job_svc.JobInput(name="two", file_id=pf.id))
+    mats = job_svc.to_dict(job)["file_materials"]
+    assert len(mats) == 2 and all(m.count(":#") == 1 for m in mats)
     again, created = file_svc.store(s, tmp_path, "renamed.gcode.3mf", io.BytesIO(data))
     assert not created and again.id == pf.id
 
@@ -373,3 +376,15 @@ def test_settings_validation(s: Session) -> None:
     with pytest.raises(ServiceError, match="negative"):
         settings_svc.update(s, {"printer_watts": -5})
     assert s.scalar(select(PrintRun)) is None
+
+
+def test_events_always_carry_a_timestamp(s: Session) -> None:
+    from print_farm_os.services import events
+
+    seen = []
+    events.listeners.append(seen.append)
+    try:
+        events.record(s, "x.test", "hello")
+    finally:
+        events.listeners.remove(seen.append)
+    assert seen[0].ts is not None and seen[0].ts.tzinfo is not None

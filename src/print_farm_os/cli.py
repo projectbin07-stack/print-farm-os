@@ -125,8 +125,10 @@ async def _demo(args: argparse.Namespace) -> None:
     ]
     # Every simulated printer works through the demo jobs' names, so the recorder can match
     # each running print to its job, as it does with prints sent from Bambu Studio.
+    # The queues loop, so the demo keeps printing however long it runs.
     for i, sim in enumerate(sims):
-        for k in range(8):
+        sim.loop_queue = True
+        for k in range(len(DEMO_JOBS)):
             name, minutes, layers, grams, *_ = DEMO_JOBS[(i + k) % len(DEMO_JOBS)]
             sim.queue.append(SimPrint(name, minutes, layers, grams))
     farm = SimFarm(sims, speed=args.speed, tick_s=1.0)

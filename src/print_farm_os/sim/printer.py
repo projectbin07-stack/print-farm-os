@@ -71,6 +71,7 @@ class SimPrinter:
     signing_required: bool = False
     queue: list[SimPrint] = field(default_factory=list)
     idle_gap_min: float = 2.0  # minutes on the bed before the next queued print starts
+    loop_queue: bool = False  # put each started print back at the end of the queue
     _idle_for: float = 0.0
     _last_report: dict[str, Any] = field(default_factory=dict)
 
@@ -172,6 +173,8 @@ class SimPrinter:
                 self._idle_for = 0.0
                 self.clear_plate()
                 nxt = self.queue.pop(0)
+                if self.loop_queue:
+                    self.queue.append(SimPrint(nxt.name, nxt.minutes, nxt.layers, nxt.grams))
                 self.start_print(nxt, (self.rng.randrange(max(1, self.ams_units)), 0))
 
     def _consume(self, grams: float) -> None:

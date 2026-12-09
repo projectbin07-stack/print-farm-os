@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -22,7 +22,14 @@ def record(
     printer_id: int | None = None,
     data: dict[str, Any] | None = None,
 ) -> Event:
-    ev = Event(kind=kind, message=message, level=level, printer_id=printer_id, data=data or {})
+    ev = Event(
+        ts=datetime.now(timezone.utc),
+        kind=kind,
+        message=message,
+        level=level,
+        printer_id=printer_id,
+        data=data or {},
+    )
     s.add(ev)
     s.flush()
     for fn in listeners:

@@ -180,6 +180,23 @@ def estimated_minutes(job: Job) -> float | None:
     return None
 
 
+def file_materials(job: Job) -> list[str]:
+    """Spools the job's sliced file asks for, as ``MATERIAL:#RRGGBB`` (empty if unknown)."""
+    if job.file is None or not job.file.analysis:
+        return []
+    meta = job.file.analysis.get("metadata") or {}
+    types = meta.get("filament_type") or []
+    colours = meta.get("filament_colour") or []
+    used = meta.get("filament_used_g") or []
+    out = []
+    for i, t in enumerate(types):
+        if i < len(used) and not used[i]:
+            continue  # a filament defined in the project but not used by this plate
+        colour = colours[i] if i < len(colours) else None
+        out.append(f"{str(t).upper()}:{colour}" if colour else str(t).upper())
+    return out
+
+
 def to_dict(job: Job) -> dict[str, Any]:
     return {
         "id": job.id,
@@ -197,6 +214,7 @@ def to_dict(job: Job) -> dict[str, Any]:
         "estimated_min": estimated_minutes(job),
         "filament_g": job.file.filament_g if job.file else None,
         "materials": job.materials,
+        "file_materials": file_materials(job),
         "printer_models": job.printer_models,
         "notes": job.notes,
         "created_at": job.created_at.isoformat(),

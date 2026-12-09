@@ -66,6 +66,7 @@ def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str
             "failed": 0,
             "cancelled": 0,
             "filament_g": 0.0,
+            "runs_without_filament": 0,
         }
         for p in printers
     }
@@ -94,6 +95,8 @@ def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str
             elif r.outcome == "failed":
                 d["failed"] += 1
                 reasons[r.failure_reason or "no reason recorded"] += 1
+            if r.filament_g is None:
+                row["runs_without_filament"] += 1
             grams = r.filament_g or 0.0
             row["filament_g"] += grams
             d["filament_g"] += grams
@@ -165,6 +168,8 @@ def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str
             "filament_g": round(sum(r["filament_g"] for r in per_printer.values()), 1),
             "jobs_done": len(jobs_done),
             "simulated_runs": sum(1 for r in runs if r.simulated),
+            # Finished runs with no filament figure (no matched job file): not in filament_g.
+            "runs_without_filament": sum(r["runs_without_filament"] for r in per_printer.values()),
         },
         "cost": {k: round(v, 2) for k, v in cost.items()},
         "per_printer": list(per_printer.values()),

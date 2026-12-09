@@ -89,7 +89,10 @@ async def discover(
             _Listener, local_addr=(bind, port), reuse_port=False, allow_broadcast=True
         )
     except OSError as exc:
-        raise OSError(f"cannot listen on UDP {port} ({exc}); is another program using it?") from exc
+        raise OSError(
+            f"cannot listen on UDP {port} ({exc}). Another program is using it; Bambu Farm "
+            "Manager and Bambu Studio's device discovery do. Close it, or add the printer by IP."
+        ) from exc
     try:
         await asyncio.sleep(seconds)
     finally:

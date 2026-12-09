@@ -66,6 +66,8 @@ use up filament, and the whole app works against them. Everything they produce i
    serial number is in the printer's device info.
 2. In Print Farm OS, open **Printers → Discover on LAN**, or **Add printer**, then enter the
    model, IP, serial and access code.
+   Discovery listens on UDP 2021. If Bambu Farm Manager is running on the same PC it holds that
+   port, so discovery reports it as busy; add the printer by IP instead.
 3. The first connection pins the printer's TLS certificate, so later connections refuse a
    different one ([security model](docs/security.md)).
 

@@ -57,6 +57,7 @@ def test_summary_figures(s: Session) -> None:
     assert t["fleet_utilisation"] == round(4.0 / (48 * 2), 4)
     assert t["filament_g"] == 125.0
     assert t["simulated_runs"] == 1
+    assert t["runs_without_filament"] == 0
     assert d["failure_reasons"] == [{"reason": "spaghetti", "count": 1}]
     # material 125 g x 20/kg = 2.50; machine 2 h + 1 h + 2 h (whole runs) = 5.00
     assert d["cost"]["material"] == 2.5 and d["cost"]["machine"] == 5.0
@@ -75,3 +76,20 @@ def test_csv_and_html_reports(s: Session) -> None:
     html = analytics.report_html(s, days=2, now=T0 + timedelta(hours=5))
     assert "1 of these runs came from the development simulator" in html
     assert "Electricity is not costed" in html
+
+
+def test_runs_without_filament_are_counted_not_treated_as_zero(s: Session) -> None:
+    pid = add_printer(s)
+    s.add(
+        PrintRun(
+            printer_id=pid,
+            started_at=T0,
+            ended_at=T0 + timedelta(hours=1),
+            outcome="success",
+            filament_g=None,
+        )
+    )
+    s.flush()
+    d = analytics.summary(s, days=1, now=T0 + timedelta(hours=2))
+    assert d["totals"]["runs_without_filament"] == 1
+    assert d["per_printer"][0]["runs_without_filament"] == 1
