@@ -46,9 +46,15 @@ def update(s: Session, changes: dict[str, Any]) -> FarmSettings:
         raise ServiceError(f"unknown settings: {', '.join(sorted(unknown))}")
     current.update(changes)
     fs = FarmSettings(**current)
-    for name in ("electricity_per_kwh", "printer_watts", "machine_cost_per_hour",
-                 "labour_cost_per_hour", "default_cost_per_kg", "plate_change_min",
-                 "material_change_min"):
+    for name in (
+        "electricity_per_kwh",
+        "printer_watts",
+        "machine_cost_per_hour",
+        "labour_cost_per_hour",
+        "default_cost_per_kg",
+        "plate_change_min",
+        "material_change_min",
+    ):
         if float(getattr(fs, name)) < 0:
             raise ServiceError(f"{name} cannot be negative")
     if fs.webhook_url and not fs.webhook_url.startswith(("http://", "https://")):

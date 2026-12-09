@@ -20,8 +20,12 @@ def printer_spec(model_key: str) -> PrinterSpec | None:
 def _fact(f: Fact[Any] | None) -> dict[str, Any] | None:
     if f is None:
         return None
-    return {"value": f.value, "basis": f.basis, "note": f.note,
-            "sources": [s.url for s in f.sources]}
+    return {
+        "value": f.value,
+        "basis": f.basis,
+        "note": f.note,
+        "sources": [s.url for s in f.sources],
+    }
 
 
 def model_info(spec: PrinterSpec) -> dict[str, Any]:

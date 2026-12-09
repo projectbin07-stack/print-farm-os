@@ -36,10 +36,15 @@ def create_task(s: Session, data: TaskInput) -> MaintenanceTask:
     printer_svc.get(s, data.printer_id)
     _check(data)
     now = datetime.now(timezone.utc)
-    t = MaintenanceTask(printer_id=data.printer_id, title=data.title.strip(),
-                        interval_hours=data.interval_hours, interval_days=data.interval_days,
-                        notes=data.notes, created_at=now,
-                        hours_at_creation=printer_svc.print_hours(s, data.printer_id, now))
+    t = MaintenanceTask(
+        printer_id=data.printer_id,
+        title=data.title.strip(),
+        interval_hours=data.interval_hours,
+        interval_days=data.interval_days,
+        notes=data.notes,
+        created_at=now,
+        hours_at_creation=printer_svc.print_hours(s, data.printer_id, now),
+    )
     s.add(t)
     s.flush()
     return t
@@ -56,29 +61,50 @@ def delete_task(s: Session, task_id: int) -> None:
     s.delete(get_task(s, task_id))
 
 
-def complete(s: Session, task_id: int, description: str = "", parts_cost: float | None = None,
-             now: datetime | None = None) -> MaintenanceLog:
+def complete(
+    s: Session,
+    task_id: int,
+    description: str = "",
+    parts_cost: float | None = None,
+    now: datetime | None = None,
+) -> MaintenanceLog:
     t = get_task(s, task_id)
     now = now or datetime.now(timezone.utc)
     hours = printer_svc.print_hours(s, t.printer_id, now)
     t.last_done_at, t.last_done_hours = now, hours
-    log = MaintenanceLog(printer_id=t.printer_id, task_id=t.id, done_at=now, print_hours=hours,
-                         description=description or t.title, parts_cost=parts_cost)
+    log = MaintenanceLog(
+        printer_id=t.printer_id,
+        task_id=t.id,
+        done_at=now,
+        print_hours=hours,
+        description=description or t.title,
+        parts_cost=parts_cost,
+    )
     s.add(log)
-    events.record(s, "maintenance.done", f"{t.title} done", printer_id=t.printer_id,
-                  data={"task_id": t.id})
+    events.record(
+        s, "maintenance.done", f"{t.title} done", printer_id=t.printer_id, data={"task_id": t.id}
+    )
     return log
 
 
-def log_entry(s: Session, printer_id: int, description: str, parts_cost: float | None = None,
-              now: datetime | None = None) -> MaintenanceLog:
+def log_entry(
+    s: Session,
+    printer_id: int,
+    description: str,
+    parts_cost: float | None = None,
+    now: datetime | None = None,
+) -> MaintenanceLog:
     printer_svc.get(s, printer_id)
     if not description.strip():
         raise ServiceError("description is required")
     now = now or datetime.now(timezone.utc)
-    log = MaintenanceLog(printer_id=printer_id, done_at=now,
-                         print_hours=printer_svc.print_hours(s, printer_id, now),
-                         description=description.strip(), parts_cost=parts_cost)
+    log = MaintenanceLog(
+        printer_id=printer_id,
+        done_at=now,
+        print_hours=printer_svc.print_hours(s, printer_id, now),
+        description=description.strip(),
+        parts_cost=parts_cost,
+    )
     s.add(log)
     s.flush()
     return log
@@ -140,7 +166,13 @@ def check_due(s: Session, now: datetime | None = None) -> list[dict[str, Any]]:
         )
         if any(e.data.get("task_id") == t.id for e in already):
             continue
-        events.record(s, "maintenance.overdue", f"{t.title} is overdue", level="warning",
-                      printer_id=t.printer_id, data={"task_id": t.id})
+        events.record(
+            s,
+            "maintenance.overdue",
+            f"{t.title} is overdue",
+            level="warning",
+            printer_id=t.printer_id,
+            data={"task_id": t.id},
+        )
         due.append(row)
     return due

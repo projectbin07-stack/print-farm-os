@@ -71,9 +71,7 @@ def acknowledge(s: Session, ids: list[int] | None) -> int:
 def unacknowledged_count(s: Session) -> int:
     return int(
         s.scalar(
-            select(func.count(Event.id)).where(
-                Event.acknowledged.is_(False), Event.level != "info"
-            )
+            select(func.count(Event.id)).where(Event.acknowledged.is_(False), Event.level != "info")
         )
         or 0
     )

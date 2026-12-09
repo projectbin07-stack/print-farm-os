@@ -6,8 +6,6 @@ import asyncio
 import threading
 from pathlib import Path
 
-import pytest
-
 from print_farm_os.live.bambu.client import BambuConnection
 from print_farm_os.live.status import Activity, Link, PrinterStatus
 from print_farm_os.live.trust import TrustStore
@@ -44,7 +42,9 @@ async def _farm(tmp_path: Path, **kw) -> tuple[SimFarm, SimPrinter]:  # type: ig
     return farm, p
 
 
-def _conn(farm: SimFarm, p: SimPrinter, tmp_path: Path, rec: Recorder, code: str = "abcd1234") -> BambuConnection:
+def _conn(
+    farm: SimFarm, p: SimPrinter, tmp_path: Path, rec: Recorder, code: str = "abcd1234"
+) -> BambuConnection:
     return BambuConnection(
         printer_id=7,
         host="127.0.0.1",
@@ -71,7 +71,9 @@ async def test_connects_reads_state_and_follows_a_print(tmp_path: Path) -> None:
         assert idle.simulated
 
         p.start_print(SimPrint("bracket-x4", minutes=30, layers=120, grams=40), tray=(0, 2))
-        running = await rec.wait_for(lambda s: s.activity == Activity.PRINTING and (s.layer or 0) > 0)
+        running = await rec.wait_for(
+            lambda s: s.activity == Activity.PRINTING and (s.layer or 0) > 0
+        )
         assert running.task_name == "bracket-x4"
         assert running.total_layers == 120
         assert running.active_tray == (0, 2)
@@ -156,8 +158,13 @@ async def test_first_connection_pins_the_certificate(tmp_path: Path) -> None:
 async def test_unreachable_printer_is_offline(tmp_path: Path) -> None:
     rec = Recorder()
     conn = BambuConnection(
-        printer_id=1, host="127.0.0.1", port=1, serial="X", access_code="x",
-        trust=TrustStore(tmp_path), on_status=rec,
+        printer_id=1,
+        host="127.0.0.1",
+        port=1,
+        serial="X",
+        access_code="x",
+        trust=TrustStore(tmp_path),
+        on_status=rec,
     )
     conn.start()
     try:

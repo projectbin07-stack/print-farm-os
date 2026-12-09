@@ -94,9 +94,11 @@ def create_app(
 
     if local_only:
         # Blocks DNS-rebinding: a web page cannot reach the API through a hostile hostname.
-        app.add_middleware(TrustedHostMiddleware,
-                           allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
+        app.add_middleware(
+            TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"]
+        )
     else:
+
         @app.middleware("http")
         async def require_token(
             request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -121,8 +123,9 @@ def create_app(
         problems = [
             f"{'.'.join(str(p) for p in e['loc'] if p != 'body')}: {e['msg']}" for e in exc.errors()
         ]
-        return JSONResponse({"detail": "; ".join(problems), "errors": exc.errors()},
-                            status_code=422)
+        return JSONResponse(
+            {"detail": "; ".join(problems), "errors": exc.errors()}, status_code=422
+        )
 
     app.include_router(router)
 
@@ -140,8 +143,10 @@ def create_app(
         if index.exists():
             return FileResponse(index)
         return JSONResponse(
-            {"detail": "the web interface is not built; run `npm run build` in frontend/ "
-                       "or use the API at /api/docs"},
+            {
+                "detail": "the web interface is not built; run `npm run build` in frontend/ "
+                "or use the API at /api/docs"
+            },
             status_code=404,
         )
 

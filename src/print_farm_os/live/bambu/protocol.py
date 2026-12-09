@@ -88,9 +88,7 @@ def merge(state: dict[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
     return state
 
 
-def _merge_by_id(
-    current: list[Any], update: list[Any], nested: str | None
-) -> list[Any]:
+def _merge_by_id(current: list[Any], update: list[Any], nested: str | None) -> list[Any]:
     by_id: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for item in current:
@@ -250,7 +248,9 @@ def to_status(
     p = state.get("print")
     p = p if isinstance(p, Mapping) else {}
     raw_state = _str(p.get("gcode_state"))
-    activity = GCODE_STATES.get(raw_state.upper(), Activity.UNKNOWN) if raw_state else Activity.UNKNOWN
+    activity = (
+        GCODE_STATES.get(raw_state.upper(), Activity.UNKNOWN) if raw_state else Activity.UNKNOWN
+    )
     ams, active = _ams(p.get("ams"))
     ext_raw = p.get("vt_tray")
     external = _tray(EXTERNAL_SPOOL, {**ext_raw, "id": 0}) if isinstance(ext_raw, Mapping) else None

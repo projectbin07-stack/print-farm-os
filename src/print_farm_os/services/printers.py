@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..db.models import PrintRun, Printer
+from ..db.models import Printer, PrintRun
 from ..secrets import SecretStore, printer_secret_key
 from . import Conflict, NotFound, ServiceError, events
 from .registry import printer_spec
@@ -61,8 +61,10 @@ def _validate(s: Session, data: PrinterInput, existing: Printer | None) -> str:
             raise ServiceError("serial must be 6-32 letters and digits")
     if data.port is not None and not 1 <= data.port <= 65535:
         raise ServiceError("port must be 1-65535")
-    if data.access_code is not None and data.access_code != "" and not _ACCESS.match(
-        data.access_code
+    if (
+        data.access_code is not None
+        and data.access_code != ""
+        and not _ACCESS.match(data.access_code)
     ):
         raise ServiceError("access code must be 4-32 letters and digits")
     if data.nozzle_mm not in spec.nozzle_options_mm:

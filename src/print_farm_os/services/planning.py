@@ -76,16 +76,20 @@ def _planner_job(job: Job, copies: int, now: datetime) -> pp.Job:
         minutes = job.print_time_min or (base.print_time_min if base else None)
         if minutes is None:
             raise ServiceError("no print time: upload a sliced file or set print_time_min")
-        spools = tuple(spool_text(m) for m in job.materials) or (
-            base.spools if base else ()
-        )
+        spools = tuple(spool_text(m) for m in job.materials) or (base.spools if base else ())
         if not spools:
             raise ServiceError("no material: set the job's materials (for example PLA:#161616)")
-        base = pp.Job(name=key, print_time_min=minutes, spools=spools, copies=copies,
-                      nozzle_mm=base.nozzle_mm if base else None,
-                      size_mm=base.size_mm if base else None,
-                      mass_g=base.mass_g if base else None,
-                      models=base.models if base else frozenset(), source=key)
+        base = pp.Job(
+            name=key,
+            print_time_min=minutes,
+            spools=spools,
+            copies=copies,
+            nozzle_mm=base.nozzle_mm if base else None,
+            size_mm=base.size_mm if base else None,
+            mass_g=base.mass_g if base else None,
+            models=base.models if base else frozenset(),
+            source=key,
+        )
     elif job.materials:
         base = _replace(base, spools=tuple(spool_text(m) for m in job.materials))
     models = base.models
@@ -107,9 +111,7 @@ def _replace(job: pp.Job, **changes: Any) -> pp.Job:
     return dataclasses.replace(job, **changes)
 
 
-def build_input(
-    s: Session, statuses: Mapping[int, PrinterStatus], now: datetime
-) -> PlanInput:
+def build_input(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> PlanInput:
     fs = settings_svc.get(s)
     notes: list[str] = []
     printers: list[pp.Printer] = []
@@ -170,10 +172,21 @@ def build_input(
         weekly = pp.parse_weekly(fs.operator_hours)
     except pp.LabourError as exc:
         raise ServiceError(f"operator hours: {exc}") from exc
-    labour = pp.Labour(weekly=weekly, operators=1, plate_change_min=fs.plate_change_min,
-                       material_change_min=fs.material_change_min)
-    return PlanInput(pp.Fleet(tuple(printers), labour), planner_jobs, initial, job_ids,
-                     printer_ids, skipped, notes)
+    labour = pp.Labour(
+        weekly=weekly,
+        operators=1,
+        plate_change_min=fs.plate_change_min,
+        material_change_min=fs.material_change_min,
+    )
+    return PlanInput(
+        pp.Fleet(tuple(printers), labour),
+        planner_jobs,
+        initial,
+        job_ids,
+        printer_ids,
+        skipped,
+        notes,
+    )
 
 
 def plan(
@@ -193,8 +206,13 @@ def plan(
     schedule = pp.plan(inp.fleet, inp.jobs, start, strategy=strategy, initial=inp.initial)
     objective_before = pp.evaluate(schedule).total
     if iterations > 0 and schedule.assignments:
-        result = pp.improve(inp.fleet, inp.jobs, start, schedule,
-                            config=pp.SearchConfig(iterations=iterations, seed=seed))
+        result = pp.improve(
+            inp.fleet,
+            inp.jobs,
+            start,
+            schedule,
+            config=pp.SearchConfig(iterations=iterations, seed=seed),
+        )
         schedule = result.schedule
     metrics = pp.compute_metrics(schedule)
     objective = pp.evaluate(schedule)

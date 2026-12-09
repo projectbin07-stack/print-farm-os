@@ -7,6 +7,7 @@ printer has a stored code. ``MemorySecretStore`` is for tests and the demo.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from typing import Protocol
 
@@ -65,10 +66,8 @@ class KeyringSecretStore:
             raise SecretStoreError(f"credential store write failed: {exc}") from exc
 
     def delete(self, key: str) -> None:
-        try:
+        with contextlib.suppress(self._error):
             self._keyring.delete_password(self._service, key)
-        except self._error:
-            pass
 
 
 def printer_secret_key(printer_id: int) -> str:

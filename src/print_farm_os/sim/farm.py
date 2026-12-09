@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import socket
@@ -110,7 +111,8 @@ class SimFarm:
                 p = h.printer
                 msg = (
                     "NOTIFY * HTTP/1.1\r\n"
-                    f"HOST: 239.255.255.250:1990\r\nServer: Buildroot/2018.02-rc3 UPnP/1.0 ssdpd/1.8\r\n"
+                    "HOST: 239.255.255.250:1990\r\n"
+                    "Server: Buildroot/2018.02-rc3 UPnP/1.0 ssdpd/1.8\r\n"
                     f"Location: {self.host}\r\nNT: urn:bambulab-com:device:3dprinter:1\r\n"
                     f"USN: {p.serial}\r\nCache-Control: max-age=1800\r\n"
                     f"DevModel.bambu.com: {MODEL_CODES.get(p.model, '')}\r\n"
@@ -122,10 +124,8 @@ class SimFarm:
     async def stop(self) -> None:
         if self._task:
             self._task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._task
-            except asyncio.CancelledError:
-                pass
         for h in self.handles.values():
             h.broker.drop_all()
             h.server.close()

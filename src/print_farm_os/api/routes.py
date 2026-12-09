@@ -58,8 +58,12 @@ def now() -> datetime:
 @router.get("/health", tags=["system"])
 def health(request: Request) -> dict[str, Any]:
     st = state(request)
-    return {"status": "ok", "version": __version__, "data_dir": str(st.settings.data_dir),
-            "secret_backend": st.settings.secret_backend}
+    return {
+        "status": "ok",
+        "version": __version__,
+        "data_dir": str(st.settings.data_dir),
+        "secret_backend": st.settings.secret_backend,
+    }
 
 
 @router.get("/registry/printers", tags=["system"])
@@ -69,8 +73,10 @@ def registry_printers() -> list[dict[str, Any]]:
 
 @router.get("/registry/materials", tags=["system"])
 def registry_materials() -> list[dict[str, Any]]:
-    return [{"key": m.key, "name": m.name, "aliases": list(m.aliases),
-             "density_g_cm3": m.density_g_cm3} for m in registry().materials]
+    return [
+        {"key": m.key, "name": m.name, "aliases": list(m.aliases), "density_g_cm3": m.density_g_cm3}
+        for m in registry().materials
+    ]
 
 
 @router.get("/settings", tags=["system"])
@@ -118,8 +124,9 @@ def get_printer(printer_id: int, request: Request, s: Session = DB) -> dict[str,
 
 
 @router.put("/printers/{printer_id}", tags=["printers"])
-async def update_printer(printer_id: int, request: Request,
-                         body: schemas.PrinterBody) -> dict[str, Any]:
+async def update_printer(
+    printer_id: int, request: Request, body: schemas.PrinterBody
+) -> dict[str, Any]:
     st = state(request)
     with st.db.session() as s:
         printer_svc.update(s, st.secrets, printer_id, printer_svc.PrinterInput(**body.model_dump()))
@@ -137,8 +144,9 @@ async def delete_printer(printer_id: int, request: Request) -> None:
 
 
 @router.post("/printers/{printer_id}/command", tags=["printers"])
-async def printer_command(printer_id: int, body: schemas.CommandBody,
-                          request: Request) -> dict[str, Any]:
+async def printer_command(
+    printer_id: int, body: schemas.CommandBody, request: Request
+) -> dict[str, Any]:
     hub = state(request).hub
     if hub.signing_required(printer_id):
         raise ServiceError(
@@ -159,8 +167,13 @@ async def clear_trust(printer_id: int, request: Request) -> dict[str, Any]:
     with st.db.session() as s:
         p = printer_svc.get(s, printer_id)
         cleared = bool(p.serial) and st.trust.clear(p.serial)
-        events.record(s, "printer.trust_cleared", f"Cleared pinned certificate of {p.name}",
-                      level="warning", printer_id=p.id)
+        events.record(
+            s,
+            "printer.trust_cleared",
+            f"Cleared pinned certificate of {p.name}",
+            level="warning",
+            printer_id=p.id,
+        )
     await st.hub.reload_printer(printer_id)
     return {"cleared": cleared}
 
@@ -176,8 +189,10 @@ async def discover(request: Request, seconds: float = Query(6.0, ge=1, le=30)) -
         raise ServiceError(str(exc)) from exc
     with st.db.session() as s:
         known = {p.serial: p.id for p in printer_svc.list_all(s) if p.serial}
-    return {"seconds": seconds,
-            "printers": [{**d.to_dict(), "printer_id": known.get(d.serial)} for d in found]}
+    return {
+        "seconds": seconds,
+        "printers": [{**d.to_dict(), "printer_id": known.get(d.serial)} for d in found],
+    }
 
 
 # -- files --------------------------------------------------------------------------------------
@@ -189,10 +204,12 @@ def list_files(s: Session = DB) -> list[dict[str, Any]]:
 
 
 @router.post("/files", status_code=201, tags=["files"])
-def upload_file(request: Request, upload: UploadFile = File(...),
-                s: Session = DB) -> dict[str, Any]:
-    pf, created = file_svc.store(s, state(request).settings.files_dir,
-                                 upload.filename or "upload", upload.file)
+def upload_file(
+    request: Request, upload: UploadFile = File(...), s: Session = DB
+) -> dict[str, Any]:
+    pf, created = file_svc.store(
+        s, state(request).settings.files_dir, upload.filename or "upload", upload.file
+    )
     return {**file_svc.summary(pf), "created": created}
 
 
@@ -259,18 +276,33 @@ def delete_job(job_id: int, s: Session = DB) -> None:
 
 @router.post("/plan", tags=["jobs"])
 def make_plan(body: schemas.PlanBody, request: Request, s: Session = DB) -> dict[str, Any]:
-    return planning.plan(s, state(request).hub.statuses(), now(), strategy=body.strategy,
-                         iterations=body.iterations, seed=body.seed)
+    return planning.plan(
+        s,
+        state(request).hub.statuses(),
+        now(),
+        strategy=body.strategy,
+        iterations=body.iterations,
+        seed=body.seed,
+    )
 
 
 # -- runs ---------------------------------------------------------------------------------------
 
 
 @router.get("/runs", tags=["runs"])
-def list_runs(printer_id: int | None = None, job_id: int | None = None,
-              outcome: str | None = None, limit: int = 200, s: Session = DB) -> list[dict[str, Any]]:
-    return [runs.to_dict(r) for r in runs.list_runs(s, printer_id=printer_id, job_id=job_id,
-                                                    outcome=outcome, limit=limit)]
+def list_runs(
+    printer_id: int | None = None,
+    job_id: int | None = None,
+    outcome: str | None = None,
+    limit: int = 200,
+    s: Session = DB,
+) -> list[dict[str, Any]]:
+    return [
+        runs.to_dict(r)
+        for r in runs.list_runs(
+            s, printer_id=printer_id, job_id=job_id, outcome=outcome, limit=limit
+        )
+    ]
 
 
 @router.post("/runs", status_code=201, tags=["runs"])
@@ -368,34 +400,70 @@ def delete_task(task_id: int, s: Session = DB) -> None:
 
 @router.get("/maintenance/logs", tags=["maintenance"])
 def maintenance_logs(printer_id: int | None = None, s: Session = DB) -> list[dict[str, Any]]:
-    return [{"id": m.id, "printer_id": m.printer_id, "task_id": m.task_id,
-             "done_at": m.done_at.isoformat(), "print_hours": round(m.print_hours, 1),
-             "description": m.description, "parts_cost": m.parts_cost}
-            for m in maintenance.logs(s, printer_id)]
+    return [
+        {
+            "id": m.id,
+            "printer_id": m.printer_id,
+            "task_id": m.task_id,
+            "done_at": m.done_at.isoformat(),
+            "print_hours": round(m.print_hours, 1),
+            "description": m.description,
+            "parts_cost": m.parts_cost,
+        }
+        for m in maintenance.logs(s, printer_id)
+    ]
 
 
 @router.post("/maintenance/logs", status_code=201, tags=["maintenance"])
 def add_log(body: schemas.LogBody, s: Session = DB) -> dict[str, Any]:
     m = maintenance.log_entry(s, body.printer_id, body.description, body.parts_cost)
-    return {"id": m.id, "printer_id": m.printer_id, "done_at": m.done_at.isoformat(),
-            "print_hours": round(m.print_hours, 1), "description": m.description,
-            "parts_cost": m.parts_cost}
+    return {
+        "id": m.id,
+        "printer_id": m.printer_id,
+        "done_at": m.done_at.isoformat(),
+        "print_hours": round(m.print_hours, 1),
+        "description": m.description,
+        "parts_cost": m.parts_cost,
+    }
 
 
 # -- events -------------------------------------------------------------------------------------
 
 
 @router.get("/events", tags=["events"])
-def list_events(limit: int = 100, before_id: int | None = None, printer_id: int | None = None,
-                level: str | None = None, kind: str | None = None,
-                unacknowledged: bool = False, s: Session = DB) -> dict[str, Any]:
-    rows = events.query(s, limit=limit, before_id=before_id, printer_id=printer_id, level=level,
-                        kind_prefix=kind, unacknowledged=unacknowledged)
+def list_events(
+    limit: int = 100,
+    before_id: int | None = None,
+    printer_id: int | None = None,
+    level: str | None = None,
+    kind: str | None = None,
+    unacknowledged: bool = False,
+    s: Session = DB,
+) -> dict[str, Any]:
+    rows = events.query(
+        s,
+        limit=limit,
+        before_id=before_id,
+        printer_id=printer_id,
+        level=level,
+        kind_prefix=kind,
+        unacknowledged=unacknowledged,
+    )
     return {
         "unacknowledged": events.unacknowledged_count(s),
-        "events": [{"id": e.id, "ts": e.ts.isoformat(), "level": e.level, "kind": e.kind,
-                    "printer_id": e.printer_id, "message": e.message, "data": e.data,
-                    "acknowledged": e.acknowledged} for e in rows],
+        "events": [
+            {
+                "id": e.id,
+                "ts": e.ts.isoformat(),
+                "level": e.level,
+                "kind": e.kind,
+                "printer_id": e.printer_id,
+                "message": e.message,
+                "data": e.data,
+                "acknowledged": e.acknowledged,
+            }
+            for e in rows
+        ],
     }
 
 
@@ -415,7 +483,8 @@ def get_analytics(days: int = Query(30, ge=1, le=366), s: Session = DB) -> dict[
 @router.get("/reports/runs.csv", tags=["analytics"], response_class=PlainTextResponse)
 def runs_csv(days: int = Query(30, ge=1, le=366), s: Session = DB) -> PlainTextResponse:
     return PlainTextResponse(
-        analytics.runs_csv(s, days), media_type="text/csv",
+        analytics.runs_csv(s, days),
+        media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="print-runs-{days}d.csv"'},
     )
 
@@ -435,8 +504,9 @@ async def live(ws: WebSocket) -> None:
     hub = ws.app.state.pfos.hub
     q = hub.subscribe()
     try:
-        await ws.send_json({"type": "snapshot",
-                            "statuses": [s.to_dict() for s in hub.statuses().values()]})
+        await ws.send_json(
+            {"type": "snapshot", "statuses": [s.to_dict() for s in hub.statuses().values()]}
+        )
         while True:
             receive = asyncio.ensure_future(ws.receive_text())
             send = asyncio.ensure_future(q.get())

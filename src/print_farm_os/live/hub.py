@@ -68,12 +68,14 @@ class LiveHub:
         self._last_sent: dict[int, float] = {}
         self._pending: dict[int, asyncio.TimerHandle] = {}
         self._maintenance_task: asyncio.Task[None] | None = None
+        self._connect_enabled = True
         event_svc.listeners.append(self._on_event)
 
     # -- lifecycle ----------------------------------------------------------------------------
 
     async def start(self, connect: bool = True) -> None:
         self._loop = asyncio.get_running_loop()
+        self._connect_enabled = connect
         with self.db.session() as s:
             printers = list(s.query(Printer))
             for p in printers:
@@ -95,6 +97,10 @@ class LiveHub:
             event_svc.listeners.remove(self._on_event)
 
     def _initial_status(self, p: Printer) -> PrinterStatus:
+        if not self._connect_enabled and p.connection_kind != "manual":
+            return PrinterStatus(
+                p.id, link=Link.DISABLED, link_detail="printer connections are off (--no-connect)"
+            )
         if p.connection_kind == "manual":
             return PrinterStatus(p.id, link=Link.DISABLED, link_detail="no connection (manual)")
         if not p.enabled:
@@ -104,6 +110,8 @@ class LiveHub:
         return PrinterStatus(p.id, link=Link.CONNECTING)
 
     def _connect(self, p: Printer) -> None:
+        if not self._connect_enabled:
+            return
         if p.connection_kind != "bambu-lan" or not p.enabled or not p.has_access_code:
             return
         try:
@@ -112,8 +120,13 @@ class LiveHub:
             self._apply(PrinterStatus(p.id, link=Link.DISABLED, link_detail=str(exc)))
             return
         if not code or not p.host or not p.serial:
-            self._apply(PrinterStatus(p.id, link=Link.DISABLED,
-                                      link_detail="access code missing from the credential store"))
+            self._apply(
+                PrinterStatus(
+                    p.id,
+                    link=Link.DISABLED,
+                    link_detail="access code missing from the credential store",
+                )
+            )
             return
         conn = self._factory(
             printer_id=p.id,
@@ -210,8 +223,13 @@ class LiveHub:
             self._stop_sent[printer_id] = time.monotonic()
         with self.db.session() as s:
             p = s.get(Printer, printer_id)
-            event_svc.record(s, f"command.{command}", f"Sent {command} to {p.name if p else printer_id}",
-                             printer_id=printer_id, data={"sequence_id": seq})
+            event_svc.record(
+                s,
+                f"command.{command}",
+                f"Sent {command} to {p.name if p else printer_id}",
+                printer_id=printer_id,
+                data={"sequence_id": seq},
+            )
         return seq
 
     def signing_required(self, printer_id: int) -> bool | None:
@@ -237,9 +255,17 @@ class LiveHub:
                 self._subscribers.discard(q)  # a stalled client is dropped, not waited for
 
     def _on_event(self, ev: Event) -> None:
-        payload = {"type": "event", "event": {
-            "id": ev.id, "ts": ev.ts.isoformat() if ev.ts else None, "level": ev.level,
-            "kind": ev.kind, "printer_id": ev.printer_id, "message": ev.message}}
+        payload = {
+            "type": "event",
+            "event": {
+                "id": ev.id,
+                "ts": ev.ts.isoformat() if ev.ts else None,
+                "level": ev.level,
+                "kind": ev.kind,
+                "printer_id": ev.printer_id,
+                "message": ev.message,
+            },
+        }
         loop = self._loop
         if loop is None:
             return

@@ -25,8 +25,11 @@ LINK_EVENTS = {
     Link.ONLINE: ("printer.online", "info", "connected"),
     Link.OFFLINE: ("printer.offline", "warning", "went offline"),
     Link.AUTH_FAILED: ("printer.auth_failed", "error", "refused the access code"),
-    Link.UNTRUSTED: ("printer.untrusted", "error",
-                     "presented a different TLS certificate; connection refused"),
+    Link.UNTRUSTED: (
+        "printer.untrusted",
+        "error",
+        "presented a different TLS certificate; connection refused",
+    ),
 }
 
 
@@ -41,9 +44,15 @@ def open_run(s: Session, printer_id: int) -> PrintRun | None:
 def _start_run(s: Session, p: Printer, st: PrinterStatus, now: datetime) -> PrintRun:
     task = st.task_name or ""
     job = job_svc.match_task(s, task) if task else None
-    run = PrintRun(printer_id=p.id, job_id=job.id if job else None, task_name=task,
-                   started_at=now, source="telemetry", simulated=st.simulated,
-                   progress_pct=st.progress_pct)
+    run = PrintRun(
+        printer_id=p.id,
+        job_id=job.id if job else None,
+        task_name=task,
+        started_at=now,
+        source="telemetry",
+        simulated=st.simulated,
+        progress_pct=st.progress_pct,
+    )
     s.add(run)
     s.flush()
     if job is not None:
@@ -55,9 +64,13 @@ def _start_run(s: Session, p: Printer, st: PrinterStatus, now: datetime) -> Prin
         msg += f" (job {job.name})"
     elif task:
         msg += " (no matching job in the queue)"
-    events.record(s, "print.started", msg, printer_id=p.id,
-                  data={"run_id": run.id, "job_id": job.id if job else None,
-                        "simulated": st.simulated})
+    events.record(
+        s,
+        "print.started",
+        msg,
+        printer_id=p.id,
+        data={"run_id": run.id, "job_id": job.id if job else None, "simulated": st.simulated},
+    )
     return run
 
 
@@ -65,8 +78,15 @@ def _errors_text(st: PrinterStatus) -> str:
     return "; ".join(e.code for e in st.errors if e.severity == "error")
 
 
-def _finish_run(s: Session, p: Printer, run: PrintRun, st: PrinterStatus, outcome: str,
-                now: datetime, reason: str = "") -> None:
+def _finish_run(
+    s: Session,
+    p: Printer,
+    run: PrintRun,
+    st: PrinterStatus,
+    outcome: str,
+    now: datetime,
+    reason: str = "",
+) -> None:
     run.ended_at = now
     run.outcome = outcome
     run.progress_pct = st.progress_pct if st.progress_pct is not None else run.progress_pct
@@ -94,14 +114,24 @@ def _finish_run(s: Session, p: Printer, run: PrintRun, st: PrinterStatus, outcom
 
     name = run.task_name or "print"
     if outcome == "success":
-        events.record(s, "print.finished", f"{p.name} finished {name}", printer_id=p.id,
-                      data={"run_id": run.id, "simulated": run.simulated})
+        events.record(
+            s,
+            "print.finished",
+            f"{p.name} finished {name}",
+            printer_id=p.id,
+            data={"run_id": run.id, "simulated": run.simulated},
+        )
         if job is not None:
             job_svc.copy_finished(s, job)
     else:
-        events.record(s, f"print.{outcome}", f"{p.name}: {name} {outcome} ({run.failure_reason})",
-                      level="error" if outcome == "failed" else "warning", printer_id=p.id,
-                      data={"run_id": run.id, "simulated": run.simulated})
+        events.record(
+            s,
+            f"print.{outcome}",
+            f"{p.name}: {name} {outcome} ({run.failure_reason})",
+            level="error" if outcome == "failed" else "warning",
+            printer_id=p.id,
+            data={"run_id": run.id, "simulated": run.simulated},
+        )
         if job is not None and job.status == "printing":
             job.status = "queued"  # the copy goes back into the queue
     if job is not None and job.order is not None:
@@ -122,14 +152,19 @@ def record_transition(
     if p is None:
         return
     prev_link = before.link if before else None
-    if after.link != prev_link and after.link in LINK_EVENTS:
-        # Do not log "offline" for the first connection attempt of a session.
-        if not (prev_link in (None, Link.CONNECTING) and after.link == Link.OFFLINE
-                and before is None):
-            kind, level, text = LINK_EVENTS[after.link]
-            detail = f": {after.link_detail}" if after.link_detail and level != "info" else ""
-            events.record(s, kind, f"{p.name} {text}{detail}", level=level, printer_id=p.id,
-                          data={"simulated": after.simulated})
+    # The first failed attempt of a session (no previous status) is not logged as "offline".
+    first_failure = before is None and after.link == Link.OFFLINE
+    if after.link != prev_link and after.link in LINK_EVENTS and not first_failure:
+        kind, level, text = LINK_EVENTS[after.link]
+        detail = f": {after.link_detail}" if after.link_detail and level != "info" else ""
+        events.record(
+            s,
+            kind,
+            f"{p.name} {text}{detail}",
+            level=level,
+            printer_id=p.id,
+            data={"simulated": after.simulated},
+        )
 
     if after.link != Link.ONLINE:
         return  # activity is unknown while disconnected; runs stay open until it is back
@@ -149,13 +184,23 @@ def record_transition(
             else:
                 run.ended_at, run.outcome = now, "unknown"
                 run.failure_reason = "ended while Print Farm OS was not connected"
-                events.record(s, "print.unknown",
-                              f"{p.name}: outcome of {run.task_name or 'a print'} unknown "
-                              "(ended while not connected)", level="warning", printer_id=p.id)
+                events.record(
+                    s,
+                    "print.unknown",
+                    f"{p.name}: outcome of {run.task_name or 'a print'} unknown "
+                    "(ended while not connected)",
+                    level="warning",
+                    printer_id=p.id,
+                )
             run = None
 
     if act in ACTIVE:
-        if run is not None and after.task_name and run.task_name and after.task_name != run.task_name:
+        if (
+            run is not None
+            and after.task_name
+            and run.task_name
+            and after.task_name != run.task_name
+        ):
             _finish_run(s, p, run, after, "unknown", now, "replaced by a new print")
             run = None
         if run is None:
@@ -163,8 +208,13 @@ def record_transition(
         else:
             run.progress_pct = after.progress_pct
         if act == Activity.PAUSED and prev_act != Activity.PAUSED:
-            events.record(s, "print.paused", f"{p.name} paused {run.task_name or 'its print'}",
-                          level="warning", printer_id=p.id)
+            events.record(
+                s,
+                "print.paused",
+                f"{p.name} paused {run.task_name or 'its print'}",
+                level="warning",
+                printer_id=p.id,
+            )
     elif act == Activity.FINISHED and run is not None:
         _finish_run(s, p, run, after, "success", now)
     elif act == Activity.FAILED and run is not None:
@@ -179,8 +229,13 @@ def record_transition(
     before_codes = {e.code for e in before.errors} if before else set()
     for e in after.errors:
         if e.code not in before_codes:
-            events.record(s, "printer.error", f"{p.name} reports {e.message}",
-                          level=e.severity if e.severity in ("warning", "error") else "error",
-                          printer_id=p.id, data={"code": e.code})
+            events.record(
+                s,
+                "printer.error",
+                f"{p.name} reports {e.message}",
+                level=e.severity if e.severity in ("warning", "error") else "error",
+                printer_id=p.id,
+                data={"code": e.code},
+            )
 
     inventory.sync_from_status(s, after)

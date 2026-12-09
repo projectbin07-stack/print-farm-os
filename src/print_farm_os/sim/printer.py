@@ -76,6 +76,7 @@ class SimPrinter:
 
     def __post_init__(self) -> None:
         self.rng = random.Random(self.seed)
+        self._wifi_base = 40 + sum(map(ord, self.serial)) % 15
         if not self.trays and self.ams_units:
             palette = [
                 ("PLA", "161616FF", "PLA Basic"),
@@ -84,7 +85,10 @@ class SimPrinter:
                 ("PLA", "F2754EFF", "PLA Matte"),
             ]
             self.trays = [
-                [SimTray(m, c, 1000.0 - 150.0 * ((u + s) % 3), 1000.0, b) for s, (m, c, b) in enumerate(palette)]
+                [
+                    SimTray(m, c, 1000.0 - 150.0 * ((u + s) % 3), 1000.0, b)
+                    for s, (m, c, b) in enumerate(palette)
+                ]
                 for u in range(self.ams_units)
             ]
         self.name = self.name or f"sim-{self.serial[-4:]}"
@@ -162,14 +166,13 @@ class SimPrinter:
             elif self.elapsed_min >= job.minutes:
                 self.state = "FINISH"
                 self._cool()
-        elif self.state in ("FINISH", "FAILED", "IDLE"):
-            if self.queue:
-                self._idle_for += minutes
-                if self._idle_for >= self.idle_gap_min:
-                    self._idle_for = 0.0
-                    self.clear_plate()
-                    nxt = self.queue.pop(0)
-                    self.start_print(nxt, (self.rng.randrange(max(1, self.ams_units)), 0))
+        elif self.state in ("FINISH", "FAILED", "IDLE") and self.queue:
+            self._idle_for += minutes
+            if self._idle_for >= self.idle_gap_min:
+                self._idle_for = 0.0
+                self.clear_plate()
+                nxt = self.queue.pop(0)
+                self.start_print(nxt, (self.rng.randrange(max(1, self.ams_units)), 0))
 
     def _consume(self, grams: float) -> None:
         if self.tray_now == 254 or not self.ams_units:
@@ -203,11 +206,13 @@ class SimPrinter:
             "bed_temper": round(self.bed, 1),
             "bed_target_temper": self.bed_target,
             # A1-series report a chamber value without having a sensor (community mock data).
-            "chamber_temper": 5.0 if self.model in AMS_LITE_MODELS else round(25 + (self.bed - 25) * 0.3, 1),
+            "chamber_temper": 5.0
+            if self.model in AMS_LITE_MODELS
+            else round(25 + (self.bed - 25) * 0.3, 1),
             "print_error": self.print_error,
             "hms": copy.deepcopy(self.hms),
             "spd_lvl": 2,
-            "wifi_signal": f"-{40 + self.rng.randrange(0, 2) + (sum(map(ord, self.serial)) % 15)}dBm",
+            "wifi_signal": f"-{self._wifi_base + self.rng.randrange(0, 2)}dBm",
             "fun": format(0x20000000 if self.signing_required else 0, "X"),
             "simulated": True,
         }
@@ -235,9 +240,7 @@ class SimPrinter:
         self._last_report = copy.deepcopy(full)
         if not last:
             return full
-        changed = {
-            k: v for k, v in full["print"].items() if last.get("print", {}).get(k) != v
-        }
+        changed = {k: v for k, v in full["print"].items() if last.get("print", {}).get(k) != v}
         if not changed:
             return None
         changed["command"] = "push_status"

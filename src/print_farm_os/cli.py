@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import logging.handlers
 import sys
@@ -11,6 +12,7 @@ import webbrowser
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from . import __version__
 from .config import Settings, default_data_dir
@@ -25,7 +27,9 @@ def setup_logging(settings: Settings, verbose: bool) -> None:
     console.setFormatter(fmt)
     root.addHandler(console)
     file = logging.handlers.RotatingFileHandler(
-        settings.log_dir / "print-farm-os.log", maxBytes=5_000_000, backupCount=5,
+        settings.log_dir / "print-farm-os.log",
+        maxBytes=5_000_000,
+        backupCount=5,
         encoding="utf-8",
     )
     file.setFormatter(fmt)
@@ -33,11 +37,12 @@ def setup_logging(settings: Settings, verbose: bool) -> None:
     logging.getLogger("paho").setLevel(logging.WARNING)
 
 
-async def _serve(app: object, settings: Settings) -> None:
+async def _serve(app: Any, settings: Settings) -> None:
     import uvicorn
 
-    config = uvicorn.Config(app, host=settings.host, port=settings.port, log_level="info",
-                            log_config=None)
+    config = uvicorn.Config(
+        app, host=settings.host, port=settings.port, log_level="info", log_config=None
+    )
     await uvicorn.Server(config).serve()
 
 
@@ -46,11 +51,14 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     settings = Settings(
         data_dir=Path(args.data_dir) if args.data_dir else default_data_dir(),
-        host=args.host, port=args.port, connect_printers=not args.no_connect,
+        host=args.host,
+        port=args.port,
+        connect_printers=not args.no_connect,
     )
     setup_logging(settings, args.verbose)
     app = create_app(settings)
-    url = f"http://{'127.0.0.1' if settings.host in ('0.0.0.0', '::') else settings.host}:{settings.port}"
+    shown = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host
+    url = f"http://{shown}:{settings.port}"
     if settings.host not in ("127.0.0.1", "localhost", "::1"):
         token = load_or_create_token(settings)
         print(f"API token (also in {settings.data_dir / 'api-token'}): {token}")
@@ -88,11 +96,14 @@ async def _demo(args: argparse.Namespace) -> None:
     from .services import jobs as job_svc
     from .sim import SimFarm, SimPrint, SimPrinter
 
-    data_dir = Path(args.data_dir) if args.data_dir else default_data_dir().with_name(
-        default_data_dir().name + "-demo"
+    data_dir = (
+        Path(args.data_dir)
+        if args.data_dir
+        else default_data_dir().with_name(default_data_dir().name + "-demo")
     )
-    settings = Settings(data_dir=data_dir, host="127.0.0.1", port=args.port,
-                        secret_backend="memory")
+    settings = Settings(
+        data_dir=data_dir, host="127.0.0.1", port=args.port, secret_backend="memory"
+    )
     setup_logging(settings, args.verbose)
     if args.reset and settings.db_path.exists():
         for suffix in ("", "-wal", "-shm"):
@@ -101,8 +112,15 @@ async def _demo(args: argparse.Namespace) -> None:
             f.unlink()
 
     sims = [
-        SimPrinter(serial=serial, model=model, name=name, access_code=f"demo{n:04d}", seed=n,
-                   ams_units=ams, failure_rate=fail)
+        SimPrinter(
+            serial=serial,
+            model=model,
+            name=name,
+            access_code=f"demo{n:04d}",
+            seed=n,
+            ams_units=ams,
+            failure_rate=fail,
+        )
         for n, (name, model, serial, ams, fail) in enumerate(DEMO_PRINTERS, start=1)
     ]
     # Every simulated printer works through the demo jobs' names, so the recorder can match
@@ -120,37 +138,74 @@ async def _demo(args: argparse.Namespace) -> None:
     migrate(db)
     with db.session() as s:
         existing = {p.serial: p for p in printers.list_all(s)}
-        for sim, (name, model, serial, ams, _f) in zip(sims, DEMO_PRINTERS):
+        for sim, (name, model, serial, ams, _f) in zip(sims, DEMO_PRINTERS, strict=False):
             port = farm.handles[serial].port
             if serial in existing:
                 p = existing[serial]
                 p.host, p.port = "127.0.0.1", port
                 secrets.set(f"printer/{p.id}/access-code", sim.access_code)
                 continue
-            printers.create(s, secrets, printers.PrinterInput(
-                name=name, model_key=model, connection_kind="bambu-lan", host="127.0.0.1",
-                port=port, serial=serial, access_code=sim.access_code, ams_units=ams,
-                notes="Simulated printer from `print-farm-os demo`.",
-            ))
+            printers.create(
+                s,
+                secrets,
+                printers.PrinterInput(
+                    name=name,
+                    model_key=model,
+                    connection_kind="bambu-lan",
+                    host="127.0.0.1",
+                    port=port,
+                    serial=serial,
+                    access_code=sim.access_code,
+                    ams_units=ams,
+                    notes="Simulated printer from `print-farm-os demo`.",
+                ),
+            )
         if not existing:
             now = datetime.now(timezone.utc)
-            for name, minutes, _l, grams, copies, mats, due in DEMO_JOBS:
-                job_svc.create(s, job_svc.JobInput(
-                    name=name, copies=copies, print_time_min=minutes, materials=mats,
-                    due_at=now + timedelta(hours=due) if due else None))
-            for mat, hexc, cname, grams in [("PLA", "#161616", "Black", 820), ("PLA", "#FFFFFF", "White", 640),
-                                           ("PETG", "#0A6CFF", "Blue", 910), ("PLA", "#F2754E", "Orange", 130),
-                                           ("PETG", "#161616", "Black", 1000)]:
-                inventory.create(s, inventory.SpoolInput(material=mat, color_hex=hexc, color_name=cname,
-                                                         remaining_g=grams, cost_per_kg=22.0,
-                                                         brand="Demo", location="Shelf A"))
-            events.record(s, "demo.started", "Demo farm created: 4 simulated printers. "
-                          "All telemetry in this database is synthetic.", level="warning")
+            for name, minutes, _l, _g, copies, mats, due in DEMO_JOBS:
+                job_svc.create(
+                    s,
+                    job_svc.JobInput(
+                        name=name,
+                        copies=copies,
+                        print_time_min=minutes,
+                        materials=mats,
+                        due_at=now + timedelta(hours=due) if due else None,
+                    ),
+                )
+            for mat, hexc, cname, grams in [
+                ("PLA", "#161616", "Black", 820),
+                ("PLA", "#FFFFFF", "White", 640),
+                ("PETG", "#0A6CFF", "Blue", 910),
+                ("PLA", "#F2754E", "Orange", 130),
+                ("PETG", "#161616", "Black", 1000),
+            ]:
+                inventory.create(
+                    s,
+                    inventory.SpoolInput(
+                        material=mat,
+                        color_hex=hexc,
+                        color_name=cname,
+                        remaining_g=grams,
+                        cost_per_kg=22.0,
+                        brand="Demo",
+                        location="Shelf A",
+                    ),
+                )
+            events.record(
+                s,
+                "demo.started",
+                "Demo farm created: 4 simulated printers. "
+                "All telemetry in this database is synthetic.",
+                level="warning",
+            )
     db.dispose()
 
     app = create_app(settings, secrets=secrets, ssdp_port=args.ssdp_port)
-    print(f"Print Farm OS demo: http://127.0.0.1:{args.port}  "
-          f"({len(sims)} simulated printers at {args.speed:g}x; data in {data_dir})")
+    print(
+        f"Print Farm OS demo: http://127.0.0.1:{args.port}  "
+        f"({len(sims)} simulated printers at {args.speed:g}x; data in {data_dir})"
+    )
     print("Everything shown is simulated. Ctrl+C to stop.")
     if args.open:
         webbrowser.open(f"http://127.0.0.1:{args.port}")
@@ -168,9 +223,17 @@ def cmd_demo(args: argparse.Namespace) -> int:
 async def _simulate(args: argparse.Namespace) -> None:
     from .sim import SimFarm, SimPrinter
 
-    sims = [SimPrinter(serial=f"01S00SIM{n:07d}", model=args.model, seed=n,
-                       access_code=args.access_code, ams_units=1, failure_rate=args.failure_rate)
-            for n in range(1, args.count + 1)]
+    sims = [
+        SimPrinter(
+            serial=f"01S00SIM{n:07d}",
+            model=args.model,
+            seed=n,
+            access_code=args.access_code,
+            ams_units=1,
+            failure_rate=args.failure_rate,
+        )
+        for n in range(1, args.count + 1)
+    ]
     farm = SimFarm(sims, host=args.host, speed=args.speed, ssdp_port=args.ssdp_port)
     await farm.start(base_port=args.base_port)
     for sim in sims:
@@ -185,10 +248,8 @@ async def _simulate(args: argparse.Namespace) -> None:
 
 
 def cmd_simulate(args: argparse.Namespace) -> int:
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(_simulate(args))
-    except KeyboardInterrupt:
-        pass
     return 0
 
 
@@ -201,12 +262,16 @@ def cmd_discover(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if not found:
-        print(f"No printers heard in {args.seconds:g} s. Printers announce themselves on UDP "
-              f"{args.port}; check the firewall and that this PC is on the printers' network.")
+        print(
+            f"No printers heard in {args.seconds:g} s. Printers announce themselves on UDP "
+            f"{args.port}; check the firewall and that this PC is on the printers' network."
+        )
         return 0
     for d in found:
-        print(f"{d.serial}  {d.host:15}  {d.model_key or d.model_code or '?':8}  {d.name or ''}"
-              f"  ({d.connect_mode or '?'} mode)")
+        print(
+            f"{d.serial}  {d.host:15}  {d.model_key or d.model_code or '?':8}  {d.name or ''}"
+            f"  ({d.connect_mode or '?'} mode)"
+        )
     return 0
 
 
@@ -228,8 +293,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sv = sub.add_parser("serve", help="run the server and web interface")
-    sv.add_argument("--host", default="127.0.0.1",
-                    help="bind address (default 127.0.0.1; other addresses require the API token)")
+    sv.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="bind address (default 127.0.0.1; other addresses require the API token)",
+    )
     sv.add_argument("--port", type=int, default=8787)
     sv.add_argument("--data-dir", help="data directory (default %%LOCALAPPDATA%%\\PrintFarmOS)")
     sv.add_argument("--no-connect", action="store_true", help="do not connect to printers")
@@ -239,8 +307,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     dm = sub.add_parser("demo", help="run the app against four simulated printers")
     dm.add_argument("--port", type=int, default=8788)
-    dm.add_argument("--speed", type=float, default=60.0,
-                    help="time multiplier for the simulator (default 60: 1 h per minute)")
+    dm.add_argument(
+        "--speed",
+        type=float,
+        default=60.0,
+        help="time multiplier for the simulator (default 60: 1 h per minute)",
+    )
     dm.add_argument("--data-dir", help="demo data directory (kept apart from real data)")
     dm.add_argument("--reset", action="store_true", help="start from an empty demo database")
     dm.add_argument("--ssdp-port", type=int, default=2021)
@@ -256,8 +328,12 @@ def build_parser() -> argparse.ArgumentParser:
     sm.add_argument("--speed", type=float, default=60.0)
     sm.add_argument("--access-code", default="12345678")
     sm.add_argument("--failure-rate", type=float, default=0.0)
-    sm.add_argument("--ssdp-port", type=int, default=None,
-                    help="also send SSDP NOTIFY messages to this local UDP port")
+    sm.add_argument(
+        "--ssdp-port",
+        type=int,
+        default=None,
+        help="also send SSDP NOTIFY messages to this local UDP port",
+    )
     sm.set_defaults(fn=cmd_simulate)
 
     ds = sub.add_parser("discover", help="list Bambu printers announcing themselves on the LAN")

@@ -49,9 +49,7 @@ def run_cost(run: PrintRun, hours: float, settings: settings_svc.FarmSettings) -
     }
 
 
-def summary(
-    s: Session, days: int = 30, now: datetime | None = None
-) -> dict[str, Any]:
+def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     lo = now - timedelta(days=days)
     fs = settings_svc.get(s)
@@ -59,15 +57,23 @@ def summary(
     runs = _runs(s, lo, now)
 
     per_printer: dict[int, dict[str, Any]] = {
-        p.id: {"printer_id": p.id, "name": p.name, "hours": 0.0, "runs": 0, "success": 0,
-               "failed": 0, "cancelled": 0, "filament_g": 0.0}
+        p.id: {
+            "printer_id": p.id,
+            "name": p.name,
+            "hours": 0.0,
+            "runs": 0,
+            "success": 0,
+            "failed": 0,
+            "cancelled": 0,
+            "filament_g": 0.0,
+        }
         for p in printers
     }
     daily: dict[date, dict[str, float]] = defaultdict(
-        lambda: {"hours": 0.0, "success": 0, "failed": 0, "filament_g": 0.0}
+        lambda: {"hours": 0.0, "success": 0.0, "failed": 0.0, "filament_g": 0.0}
     )
     reasons: Counter[str] = Counter()
-    material_g: Counter[str] = Counter()
+    material_g: defaultdict[str, float] = defaultdict(float)
     cost = {"material": 0.0, "electricity": 0.0, "machine": 0.0, "total": 0.0}
     for r in runs:
         end = r.ended_at or now
@@ -106,8 +112,9 @@ def summary(
         t = max(r.started_at, lo)
         while t < end:
             local = t.astimezone()
-            next_day = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0,
-                                                           microsecond=0)
+            next_day = (local + timedelta(days=1)).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
             seg_end = min(end, next_day.astimezone(timezone.utc))
             daily[local.date()]["hours"] += (seg_end - t).total_seconds() / 3600.0
             t = seg_end
@@ -129,9 +136,15 @@ def summary(
     for i in range(days + 1):
         day = first + timedelta(days=i)
         d = daily.get(day, {"hours": 0.0, "success": 0, "failed": 0, "filament_g": 0.0})
-        series.append({"date": day.isoformat(), "hours": round(d["hours"], 2),
-                       "success": int(d["success"]), "failed": int(d["failed"]),
-                       "filament_g": round(d["filament_g"], 1)})
+        series.append(
+            {
+                "date": day.isoformat(),
+                "hours": round(d["hours"], 2),
+                "success": int(d["success"]),
+                "failed": int(d["failed"]),
+                "filament_g": round(d["filament_g"], 1),
+            }
+        )
 
     jobs_done = s.scalars(select(Job).where(Job.status == "done")).all()
     return {
@@ -147,7 +160,8 @@ def summary(
             "failed": finished - success,
             "success_rate": round(success / finished, 4) if finished else None,
             "fleet_utilisation": round(total_hours / (window_h * len(enabled)), 4)
-            if enabled else None,
+            if enabled
+            else None,
             "filament_g": round(sum(r["filament_g"] for r in per_printer.values()), 1),
             "jobs_done": len(jobs_done),
             "simulated_runs": sum(1 for r in runs if r.simulated),
@@ -156,7 +170,10 @@ def summary(
         "per_printer": list(per_printer.values()),
         "daily": series,
         "failure_reasons": [{"reason": k, "count": v} for k, v in reasons.most_common(10)],
-        "material_g": [{"material": k, "grams": round(v, 1)} for k, v in material_g.most_common()],
+        "material_g": [
+            {"material": k, "grams": round(v, 1)}
+            for k, v in sorted(material_g.items(), key=lambda kv: -kv[1])
+        ],
     }
 
 
@@ -165,20 +182,43 @@ def runs_csv(s: Session, days: int = 30, now: datetime | None = None) -> str:
     fs = settings_svc.get(s)
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow(["run_id", "printer", "job", "task_name", "started_at", "ended_at", "hours",
-                "outcome", "failure_reason", "filament_g", "source", "simulated",
-                f"cost_{fs.currency}"])
+    w.writerow(
+        [
+            "run_id",
+            "printer",
+            "job",
+            "task_name",
+            "started_at",
+            "ended_at",
+            "hours",
+            "outcome",
+            "failure_reason",
+            "filament_g",
+            "source",
+            "simulated",
+            f"cost_{fs.currency}",
+        ]
+    )
     for r in _runs(s, now - timedelta(days=days), now):
         end = r.ended_at or now
         hours = (end - r.started_at).total_seconds() / 3600.0
-        w.writerow([
-            r.id, r.printer.name, r.job.name if r.job else "", r.task_name,
-            r.started_at.isoformat(), r.ended_at.isoformat() if r.ended_at else "",
-            f"{hours:.2f}", r.outcome, r.failure_reason,
-            "" if r.filament_g is None else f"{r.filament_g:.1f}", r.source,
-            "yes" if r.simulated else "no",
-            f"{run_cost(r, hours, fs)['total']:.2f}" if r.ended_at else "",
-        ])
+        w.writerow(
+            [
+                r.id,
+                r.printer.name,
+                r.job.name if r.job else "",
+                r.task_name,
+                r.started_at.isoformat(),
+                r.ended_at.isoformat() if r.ended_at else "",
+                f"{hours:.2f}",
+                r.outcome,
+                r.failure_reason,
+                "" if r.filament_g is None else f"{r.filament_g:.1f}",
+                r.source,
+                "yes" if r.simulated else "no",
+                f"{run_cost(r, hours, fs)['total']:.2f}" if r.ended_at else "",
+            ]
+        )
     return buf.getvalue()
 
 
@@ -198,16 +238,25 @@ def report_html(s: Session, days: int = 30, now: datetime | None = None) -> str:
         f"<td>{pct(p['utilisation'])}</td><td>{p['filament_g']:.0f}</td></tr>"
         for p in data["per_printer"]
     )
-    reasons = "".join(
-        f"<tr><td>{html.escape(r['reason'])}</td><td>{r['count']}</td></tr>"
-        for r in data["failure_reasons"]
-    ) or "<tr><td colspan=2>No failures recorded.</td></tr>"
-    elec = "" if data["electricity_costed"] else (
-        "<p class=note>Electricity is not costed: set the measured printer wattage in Settings.</p>"
+    reasons = (
+        "".join(
+            f"<tr><td>{html.escape(r['reason'])}</td><td>{r['count']}</td></tr>"
+            for r in data["failure_reasons"]
+        )
+        or "<tr><td colspan=2>No failures recorded.</td></tr>"
+    )
+    elec = (
+        ""
+        if data["electricity_costed"]
+        else (
+            "<p class=note>Electricity is not costed: set the measured printer wattage in Settings.</p>"
+        )
     )
     sim = (
         f"<p class=note>{t['simulated_runs']} of these runs came from the development simulator, "
-        "not from printers.</p>" if t["simulated_runs"] else ""
+        "not from printers.</p>"
+        if t["simulated_runs"]
+        else ""
     )
     return f"""<!doctype html><html lang=en><meta charset=utf-8>
 <title>Print Farm OS report, last {days} days</title>
@@ -222,14 +271,14 @@ td:not(:first-child),th:not(:first-child){{text-align:right;font-variant-numeric
 footer{{color:#8a93a0;font-size:12px}}
 </style>
 <h1>Print farm report</h1>
-<p class=sub>{html.escape(data['from'][:10])} to {html.escape(data['to'][:10])} · generated by Print Farm OS {__version__}</p>
+<p class=sub>{html.escape(data["from"][:10])} to {html.escape(data["to"][:10])} · generated by Print Farm OS {__version__}</p>
 <div class=k>
-<div>Print hours<b>{t['print_hours']:.1f}</b></div>
-<div>Finished prints<b>{t['runs_finished']}</b></div>
-<div>Success rate<b>{pct(t['success_rate'])}</b></div>
-<div>Fleet utilisation<b>{pct(t['fleet_utilisation'])}</b></div>
-<div>Filament<b>{t['filament_g'] / 1000:.2f} kg</b></div>
-<div>Cost<b>{data['cost']['total']:.2f} {cur}</b></div>
+<div>Print hours<b>{t["print_hours"]:.1f}</b></div>
+<div>Finished prints<b>{t["runs_finished"]}</b></div>
+<div>Success rate<b>{pct(t["success_rate"])}</b></div>
+<div>Fleet utilisation<b>{pct(t["fleet_utilisation"])}</b></div>
+<div>Filament<b>{t["filament_g"] / 1000:.2f} kg</b></div>
+<div>Cost<b>{data["cost"]["total"]:.2f} {cur}</b></div>
 </div>{elec}
 <h2>Printers</h2><table><tr><th>Printer</th><th>Hours</th><th>Prints</th><th>OK</th><th>Failed</th><th>Success</th><th>Utilisation</th><th>Filament g</th></tr>{rows}</table>
 <h2>Failure reasons</h2><table><tr><th>Reason</th><th>Count</th></tr>{reasons}</table>

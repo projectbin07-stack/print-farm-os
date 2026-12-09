@@ -62,8 +62,13 @@ def create(s: Session, data: OrderInput) -> Order:
     if s.scalar(select(Order).where(Order.reference == data.reference.strip())):
         raise Conflict(f"order {data.reference} already exists")
     c = _customer(s, data.customer_name, data.customer_email)
-    o = Order(reference=data.reference.strip(), customer_id=c.id if c else None,
-              due_at=data.due_at, price=data.price, notes=data.notes)
+    o = Order(
+        reference=data.reference.strip(),
+        customer_id=c.id if c else None,
+        due_at=data.due_at,
+        price=data.price,
+        notes=data.notes,
+    )
     s.add(o)
     s.flush()
     events.record(s, "order.created", f"Order {o.reference} created", data={"order_id": o.id})
@@ -88,8 +93,12 @@ def set_status(s: Session, order_id: int, status: str) -> Order:
         raise ServiceError(f"status must be one of {STATUSES}")
     o = get(s, order_id)
     o.status = status
-    events.record(s, "order.status", f"Order {o.reference} is {status.replace('_', ' ')}",
-                  data={"order_id": o.id})
+    events.record(
+        s,
+        "order.status",
+        f"Order {o.reference} is {status.replace('_', ' ')}",
+        data={"order_id": o.id},
+    )
     return o
 
 
@@ -110,9 +119,8 @@ def refresh_status(s: Session, o: Order) -> None:
     if p["copies"] and p["copies_done"] >= p["copies"]:
         if o.status != "ready":
             set_status(s, o.id, "ready")
-    elif p["copies_done"] or any(j.status == "printing" for j in o.jobs):
-        if o.status == "open":
-            set_status(s, o.id, "in_production")
+    elif o.status == "open" and (p["copies_done"] or any(j.status == "printing" for j in o.jobs)):
+        set_status(s, o.id, "in_production")
 
 
 def to_dict(o: Order) -> dict[str, Any]:

@@ -19,7 +19,13 @@ import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
 from ..status import Link, PrinterStatus
-from ..trust import TrustStore, UntrustedCertificate, client_context, fetch_fingerprint, fingerprint_of
+from ..trust import (
+    TrustStore,
+    UntrustedCertificate,
+    client_context,
+    fetch_fingerprint,
+    fingerprint_of,
+)
 from . import protocol
 
 log = logging.getLogger(__name__)
@@ -193,7 +199,7 @@ class BambuConnection:
             self._set_link(Link.ONLINE)
 
         def on_message(_c: mqtt.Client, _u: Any, msg: mqtt.MQTTMessage) -> None:
-            update = protocol.decode(msg.payload)
+            update = protocol.decode(bytes(msg.payload))
             if update is None:
                 return
             self._last_report = time.monotonic()

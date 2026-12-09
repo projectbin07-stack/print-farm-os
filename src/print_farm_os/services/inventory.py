@@ -202,8 +202,13 @@ def stock_by_material(s: Session) -> list[dict[str, Any]]:
         key = (sp.material, sp.color_hex)
         t = totals.setdefault(
             key,
-            {"material": sp.material, "color_hex": sp.color_hex, "color_name": sp.color_name,
-             "spools": 0, "remaining_g": 0.0},
+            {
+                "material": sp.material,
+                "color_hex": sp.color_hex,
+                "color_name": sp.color_name,
+                "spools": 0,
+                "remaining_g": 0.0,
+            },
         )
         t["spools"] += 1
         t["remaining_g"] = round(t["remaining_g"] + sp.remaining_g, 1)

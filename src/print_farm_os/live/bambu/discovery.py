@@ -79,8 +79,9 @@ class _Listener(asyncio.DatagramProtocol):
             self.found[d.serial] = d
 
 
-async def discover(seconds: float = 6.0, port: int = SSDP_PORT,
-                   bind: str = "0.0.0.0") -> list[Discovered]:
+async def discover(
+    seconds: float = 6.0, port: int = SSDP_PORT, bind: str = "0.0.0.0"
+) -> list[Discovered]:
     """Listen for ``seconds`` and return each printer heard (printers announce every few s)."""
     loop = asyncio.get_running_loop()
     try:

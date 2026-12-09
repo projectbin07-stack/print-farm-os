@@ -120,7 +120,7 @@ class MiniBroker:
             log.exception("simulated broker error")
         finally:
             if session in self._sessions:
-                self._sessions.remove(session)  # type: ignore[arg-type]
+                self._sessions.remove(session)
             writer.close()
 
     def _connect(self, body: bytes, writer: asyncio.StreamWriter) -> _Session | None:

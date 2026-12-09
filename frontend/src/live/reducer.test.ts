@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import type { PrinterStatus } from '../api/types';
+import { backoffMs, initialLiveState, liveReducer, MAX_EVENTS, parseMessage } from './reducer';
+
+const st = (id: number, over: Partial<PrinterStatus> = {}): PrinterStatus => ({
+  printer_id: id, link: 'online', activity: 'idle', raw_state: null, task_name: null,
+  progress_pct: null, remaining_min: null, layer: null, total_layers: null, nozzle_c: null,
+  nozzle_target_c: null, bed_c: null, bed_target_c: null, chamber_c: null, speed_level: null,
+  wifi_dbm: null, active_tray: null, ams: [], external_spool: null, errors: [], firmware: null,
+  updated_at: null, link_detail: null, simulated: true, ...over,
+});
+
+describe('liveReducer', () => {
+  it('tracks the connection', () => {
+    let s = liveReducer(initialLiveState, { type: 'open' });
+    expect(s.connection).toBe('live');
+    s = liveReducer(s, { type: 'closed' });
+    expect(s.connection).toBe('reconnecting');
+  });
+
+  it('replaces statuses on snapshot and marks synced', () => {
+    const s = liveReducer(initialLiveState, { type: 'message', message: { type: 'snapshot', statuses: [st(1), st(2)] } });
+    expect(s.synced).toBe(true);
+    expect(Object.keys(s.statuses)).toEqual(['1', '2']);
+    expect(s.printersSeq).toBe(1);
+    const again = liveReducer(s, { type: 'message', message: { type: 'snapshot', statuses: [st(1), st(2)] } });
+    expect(again.printersSeq).toBe(1);
+  });
+
+  it('updates one status and bumps printersSeq for a new printer only', () => {
+    let s = liveReducer(initialLiveState, { type: 'message', message: { type: 'snapshot', statuses: [st(1)] } });
+    s = liveReducer(s, { type: 'message', message: { type: 'status', status: st(1, { activity: 'printing' }) } });
+    expect(s.statuses[1].activity).toBe('printing');
+    expect(s.printersSeq).toBe(1);
+    s = liveReducer(s, { type: 'message', message: { type: 'status', status: st(7) } });
+    expect(s.printersSeq).toBe(2);
+  });
+
+  it('removes printers', () => {
+    let s = liveReducer(initialLiveState, { type: 'message', message: { type: 'snapshot', statuses: [st(1), st(2)] } });
+    s = liveReducer(s, { type: 'message', message: { type: 'printer.removed', printer_id: 2 } });
+    expect(Object.keys(s.statuses)).toEqual(['1']);
+  });
+
+  it('prepends events, dedupes, caps, and counts unacknowledged once known', () => {
+    const ev = (id: number) => ({ type: 'event' as const, event: { id, ts: null, level: 'info', kind: 'print.started', printer_id: 1, message: `e${id}` } });
+    let s = liveReducer(initialLiveState, { type: 'message', message: ev(1) });
+    expect(s.unacknowledged).toBeNull();
+    s = liveReducer(s, { type: 'unacknowledged', count: 3 });
+    s = liveReducer(s, { type: 'message', message: ev(2) });
+    expect(s.events.map((e) => e.id)).toEqual([2, 1]);
+    expect(s.unacknowledged).toBe(4);
+    const same = liveReducer(s, { type: 'message', message: ev(2) });
+    expect(same).toBe(s);
+    for (let i = 3; i < 100; i++) s = liveReducer(s, { type: 'message', message: ev(i) });
+    expect(s.events).toHaveLength(MAX_EVENTS);
+    expect(s.events[0].id).toBe(99);
+  });
+});
+
+describe('parseMessage', () => {
+  it('accepts known shapes and drops the rest', () => {
+    expect(parseMessage('{"type":"printer.removed","printer_id":3}')).toEqual({ type: 'printer.removed', printer_id: 3 });
+    expect(parseMessage('not json')).toBeNull();
+    expect(parseMessage('{"type":"status"}')).toBeNull();
+    expect(parseMessage('{"type":"other"}')).toBeNull();
+  });
+});
+
+describe('backoffMs', () => {
+  it('grows exponentially and caps at 30 s', () => {
+    expect(backoffMs(0, () => 1)).toBe(1000);
+    expect(backoffMs(3, () => 1)).toBe(8000);
+    expect(backoffMs(20, () => 1)).toBe(30000);
+    expect(backoffMs(0, () => 0)).toBe(800);
+  });
+});

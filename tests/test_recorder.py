@@ -1,0 +1,204 @@
+"""Status sequences in, runs/jobs/spools/events out."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from print_farm_os.db.models import Event, PrintFile, PrintRun
+from print_farm_os.live.recorder import record_transition
+from print_farm_os.live.status import Activity, AmsTray, AmsUnit, Link, PrinterError, PrinterStatus
+from print_farm_os.services import inventory
+from print_farm_os.services import jobs as job_svc
+
+from .conftest import T0, add_printer
+
+
+def st(pid: int, activity: Activity, task: str | None = "bracket", **kw: object) -> PrinterStatus:
+    base = {"link": Link.ONLINE, "activity": activity, "task_name": task}
+    base.update(kw)
+    return PrinterStatus(pid, **base)  # type: ignore[arg-type]
+
+
+def kinds(s: Session) -> list[str]:
+    return [e.kind for e in s.scalars(select(Event).order_by(Event.id))]
+
+
+def run_seq(s: Session, statuses: list[PrinterStatus], stop_requested: bool = False) -> None:
+    before = None
+    for i, after in enumerate(statuses):
+        record_transition(
+            s, before, after, T0 + timedelta(minutes=10 * i), stop_requested=stop_requested
+        )
+        before = after
+
+
+def make_job(s: Session, name: str = "bracket", copies: int = 2, grams: float | None = 40.0) -> int:
+    pf = PrintFile(
+        filename=f"{name}.gcode.3mf",
+        sha256=name.ljust(64, "0"),
+        kind="gcode.3mf",
+        size_bytes=1,
+        stored_name="x",
+        filament_g=grams,
+        print_time_s=3600,
+    )
+    s.add(pf)
+    s.flush()
+    return job_svc.create(s, job_svc.JobInput(name=name, file_id=pf.id, copies=copies)).id
+
+
+def test_successful_print_records_a_run_and_advances_the_job(s: Session) -> None:
+    pid = add_printer(s)
+    jid = make_job(s)
+    run_seq(
+        s,
+        [
+            st(pid, Activity.IDLE, None),
+            st(pid, Activity.PREPARING),
+            st(pid, Activity.PRINTING, progress_pct=50.0),
+            st(pid, Activity.FINISHED, progress_pct=100.0),
+        ],
+    )
+    (run,) = s.scalars(select(PrintRun)).all()
+    assert run.outcome == "success" and run.job_id == jid
+    assert run.started_at == T0 + timedelta(minutes=10) and run.ended_at == T0 + timedelta(
+        minutes=30
+    )
+    assert run.filament_g == 40.0
+    job = job_svc.get(s, jid)
+    assert job.copies_done == 1 and job.status == "queued"
+    assert kinds(s)[-2:] == ["print.started", "print.finished"]
+
+
+def test_job_matching_ignores_case_punctuation_and_extensions(s: Session) -> None:
+    pid = add_printer(s)
+    jid = make_job(s, "Cable Clip x24")
+    run_seq(
+        s, [st(pid, Activity.IDLE, None), st(pid, Activity.PRINTING, "cable_clip-x24.gcode.3mf")]
+    )
+    assert s.scalars(select(PrintRun)).one().job_id == jid
+    assert job_svc.get(s, jid).status == "printing"
+
+
+def test_unmatched_print_is_recorded_without_a_job(s: Session) -> None:
+    pid = add_printer(s)
+    run_seq(s, [st(pid, Activity.IDLE, None), st(pid, Activity.PRINTING, "something else")])
+    run = s.scalars(select(PrintRun)).one()
+    assert run.job_id is None and run.outcome == "running"
+    started = s.scalars(select(Event).where(Event.kind == "print.started")).one()
+    assert "no matching job" in started.message
+
+
+def test_last_copy_completes_the_job(s: Session) -> None:
+    pid = add_printer(s)
+    jid = make_job(s, copies=1)
+    run_seq(
+        s, [st(pid, Activity.IDLE, None), st(pid, Activity.PRINTING), st(pid, Activity.FINISHED)]
+    )
+    assert job_svc.get(s, jid).status == "done"
+    assert "job.done" in kinds(s)
+
+
+def test_failed_print_returns_the_copy_and_estimates_filament(s: Session) -> None:
+    pid = add_printer(s)
+    jid = make_job(s)
+    err = (PrinterError("0C004003", "print error 0C004003"),)
+    run_seq(
+        s,
+        [
+            st(pid, Activity.IDLE, None),
+            st(pid, Activity.PRINTING, progress_pct=25.0),
+            st(pid, Activity.FAILED, progress_pct=25.0, errors=err),
+        ],
+    )
+    run = s.scalars(select(PrintRun)).one()
+    assert run.outcome == "failed" and run.failure_reason == "0C004003"
+    assert run.filament_g == 10.0  # 25% of 40 g
+    assert job_svc.get(s, jid).status == "queued" and job_svc.get(s, jid).copies_done == 0
+    assert {"print.failed", "printer.error"} <= set(kinds(s))
+
+
+def test_stop_sent_from_print_farm_os_is_a_cancellation(s: Session) -> None:
+    pid = add_printer(s)
+    make_job(s)
+    run_seq(
+        s,
+        [st(pid, Activity.IDLE, None), st(pid, Activity.PRINTING), st(pid, Activity.FAILED)],
+        stop_requested=True,
+    )
+    run = s.scalars(select(PrintRun)).one()
+    assert run.outcome == "cancelled" and "Print Farm OS" in run.failure_reason
+
+
+def test_open_run_from_before_a_restart(s: Session) -> None:
+    pid = add_printer(s)
+    run_seq(s, [st(pid, Activity.IDLE, None), st(pid, Activity.PRINTING, "a")])
+    # Restart: no previous status in memory; the printer is now idle.
+    record_transition(s, None, st(pid, Activity.IDLE, None), T0 + timedelta(hours=5))
+    run = s.scalars(select(PrintRun)).one()
+    assert run.outcome == "unknown" and "not connected" in run.failure_reason
+
+
+def test_open_run_continues_after_a_restart_when_still_printing(s: Session) -> None:
+    pid = add_printer(s)
+    run_seq(s, [st(pid, Activity.IDLE, None), st(pid, Activity.PRINTING, "a")])
+    record_transition(s, None, st(pid, Activity.PRINTING, "a"), T0 + timedelta(hours=1))
+    record_transition(
+        s, st(pid, Activity.PRINTING, "a"), st(pid, Activity.FINISHED, "a"), T0 + timedelta(hours=2)
+    )
+    (run,) = s.scalars(select(PrintRun)).all()
+    assert run.outcome == "success" and run.started_at == T0 + timedelta(minutes=10)
+
+
+def test_finished_while_disconnected_is_closed_as_success(s: Session) -> None:
+    pid = add_printer(s)
+    run_seq(s, [st(pid, Activity.IDLE, None), st(pid, Activity.PRINTING, "a")])
+    record_transition(s, None, st(pid, Activity.FINISHED, "a"), T0 + timedelta(hours=3))
+    assert s.scalars(select(PrintRun)).one().outcome == "success"
+
+
+def test_link_changes_are_logged_but_not_the_first_failed_attempt(s: Session) -> None:
+    pid = add_printer(s)
+    offline = PrinterStatus(pid, link=Link.OFFLINE, link_detail="cannot reach")
+    record_transition(s, None, offline, T0)
+    assert "printer.offline" not in kinds(s)
+    online = PrinterStatus(pid, link=Link.ONLINE, activity=Activity.IDLE)
+    record_transition(s, offline, online, T0)
+    record_transition(s, online, offline, T0)
+    record_transition(s, offline, PrinterStatus(pid, link=Link.AUTH_FAILED), T0)
+    assert kinds(s)[-3:] == ["printer.online", "printer.offline", "printer.auth_failed"]
+
+
+def test_ams_percentages_update_assigned_spools_and_warn_when_low(s: Session) -> None:
+    pid = add_printer(s)
+    sp = inventory.create(s, inventory.SpoolInput(material="PLA", color_hex="#161616"))
+    inventory.assign(s, sp.id, pid, 0, 1)
+    ams = (AmsUnit(0, trays=(AmsTray(0, 1, "PLA", "#161616", 12),)),)
+    record_transition(s, None, st(pid, Activity.IDLE, None, ams=ams), T0)
+    assert sp.remaining_g == 120.0
+    ams = (AmsUnit(0, trays=(AmsTray(0, 1, "PLA", "#161616", 8),)),)
+    record_transition(s, st(pid, Activity.IDLE, None), st(pid, Activity.IDLE, None, ams=ams), T0)
+    assert sp.remaining_g == 80.0
+    assert kinds(s).count("spool.low") == 1
+
+
+def test_filament_is_charged_to_the_active_spool_when_the_ams_gives_no_percentage(
+    s: Session,
+) -> None:
+    pid = add_printer(s)
+    make_job(s, grams=40.0)
+    sp = inventory.create(s, inventory.SpoolInput(material="PLA", remaining_g=500))
+    inventory.assign(s, sp.id, pid, 0, 0)
+    ams = (AmsUnit(0, trays=(AmsTray(0, 0, "PLA", None, None),)),)
+    run_seq(
+        s,
+        [
+            st(pid, Activity.IDLE, None),
+            st(pid, Activity.PRINTING, ams=ams, active_tray=(0, 0)),
+            st(pid, Activity.FINISHED, ams=ams, active_tray=(0, 0)),
+        ],
+    )
+    assert sp.remaining_g == 460.0
