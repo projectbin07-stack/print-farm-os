@@ -55,6 +55,8 @@ artifacts = ["src/print_farm_os/web/static/**"]
 
 [tool.hatch.build.targets.sdist]
 exclude = ["frontend/node_modules", ".venv"]
+# The built web UI is git-ignored; ship it so wheels built from the sdist include it.
+artifacts = ["src/print_farm_os/web/static/**"]
 
 [tool.ruff]
 line-length = 100

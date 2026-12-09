@@ -20,7 +20,8 @@ from pathlib import Path
 
 def main() -> int:
     wheel = sorted(glob.glob(sys.argv[1]))[-1]
-    with tempfile.TemporaryDirectory() as tmp:
+    # Windows may still hold the server log open for a moment after shutdown.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         root = Path(tmp)
         venv.create(root / "venv", with_pip=True)
         bindir = root / "venv" / ("Scripts" if os.name == "nt" else "bin")
