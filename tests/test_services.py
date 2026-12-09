@@ -173,7 +173,7 @@ def _cube_stl(size: float = 20.0) -> bytes:
 def test_stl_is_checked_with_stl_doctor(s: Session, tmp_path: Path) -> None:
     pf, _ = file_svc.store(s, tmp_path, "cube.stl", io.BytesIO(_cube_stl()))
     assert pf.kind == "stl" and pf.analysis_error is None, pf.analysis_error
-    assert pf.analysis and pf.analysis["tool"] == "stl-doctor"
+    assert pf.analysis and pf.analysis["tool"].startswith("stl-doctor 0.4")
     assert file_svc.summary(pf)["verdict"] is not None
 
 

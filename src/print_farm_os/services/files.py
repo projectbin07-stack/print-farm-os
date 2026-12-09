@@ -7,13 +7,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import os
 import re
 import shutil
-import subprocess
-import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -135,17 +134,18 @@ def _analyze_gcode(pf: PrintFile, path: Path) -> None:
 
 
 def _analyze_mesh(pf: PrintFile, path: Path) -> None:
-    # stl-doctor has a documented CLI with --json; it exits 0 (pass/warn) or 2 (errors).
-    proc = subprocess.run(
-        [sys.executable, "-m", "stl_doctor", "check", str(path), "--json", "--no-thin-walls"],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    if proc.returncode not in (0, 1, 2) or not proc.stdout.strip():
-        raise RuntimeError(proc.stderr.strip() or f"stl-doctor exited {proc.returncode}")
-    report = json.loads(proc.stdout)
-    report["tool"] = "stl-doctor"
+    # stl-doctor's CLI entry takes explicit output streams, so it runs in-process (also in the
+    # frozen Windows build, where there is no separate Python to start). Exit codes: 0 pass or
+    # warnings, 2 errors found; both come with a JSON report.
+    from stl_doctor import __version__ as sd_version
+    from stl_doctor.cli import main as stl_doctor_main
+
+    out, err = io.StringIO(), io.StringIO()
+    code = stl_doctor_main(["check", str(path), "--json", "--no-thin-walls"], out, err)
+    if not out.getvalue().strip():
+        raise RuntimeError(err.getvalue().strip() or f"stl-doctor exited {code}")
+    report = json.loads(out.getvalue())
+    report["tool"] = f"stl-doctor {sd_version}"
     pf.analysis = report
 
 

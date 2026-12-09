@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm run typecheck && npm test && npm run build
+        working-directory: frontend
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-static
+          path: src/print_farm_os/web/static
+          include-hidden-files: true
+
+  python:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-static
+          path: src/print_farm_os/web/static
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Test
+        run: |
+          python -m pip install -e ".[dev]"
+          pytest -q
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Smoke-test the wheel
+        run: python scripts/smoke_test.py "dist/*.whl"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: dist/*
+
+  windows:
+    needs: web
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-static
+          path: src/print_farm_os/web/static
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build the portable Windows app
+        shell: bash
+        run: |
+          python -m pip install . pyinstaller
+          pyinstaller --noconfirm --clean packaging/print-farm-os.spec
+      - name: Smoke-test the executable
+        shell: bash
+        run: python scripts/smoke_test_exe.py dist/print-farm-os/print-farm-os.exe
+      - name: Zip
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}"
+          Compress-Archive -Path dist/print-farm-os -DestinationPath "print-farm-os-$v-windows-x64.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-zip
+          path: print-farm-os-*-windows-x64.zip
+
+  publish:
+    needs: [python, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Print Farm OS ${GITHUB_REF_NAME#v}" --notes-file notes.md \
+            artifacts/python-dist/* artifacts/windows-zip/*
