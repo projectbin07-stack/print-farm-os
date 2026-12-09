@@ -1,0 +1,250 @@
+"""Production planning with printfarm-planner, fed from the database and live printer state."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+import printfarm_planner as pp
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..db.models import Job, Printer, PrintRun
+from ..live.status import Activity, Link, PrinterStatus
+from . import ServiceError
+from . import jobs as job_svc
+from . import settings as settings_svc
+from .registry import printer_spec
+
+ACTIVE = (Activity.PREPARING, Activity.PRINTING, Activity.PAUSED)
+
+
+@dataclass
+class PlanInput:
+    fleet: pp.Fleet
+    jobs: list[pp.Job]
+    initial: dict[str, pp.PrinterState]
+    job_ids: dict[str, int]
+    printer_ids: dict[str, int]
+    skipped: list[dict[str, Any]]
+    notes: list[str]
+
+
+def spool_text(text: str) -> str:
+    """A spool in printfarm-planner's documented ``MATERIAL:#RRGGBB`` form."""
+    material, _, color = text.partition(":")
+    material = " ".join(material.split()).upper()
+    return f"{material}:{color.strip().upper()}" if color.strip() else material
+
+
+def _spool(tray_material: str | None, color: str | None) -> str | None:
+    if not tray_material:
+        return None
+    return spool_text(f"{tray_material}:{color}" if color else tray_material)
+
+
+def _printer_state(p: Printer, status: PrinterStatus | None, notes: list[str]) -> pp.PrinterState:
+    if not p.enabled:
+        return pp.PrinterState(offline=True)
+    if p.connection_kind == "manual":
+        return pp.PrinterState()
+    if status is None or status.link != Link.ONLINE:
+        notes.append(f"{p.name}: not connected, planned as offline")
+        return pp.PrinterState(offline=True)
+    if status.activity in ACTIVE:
+        remaining = status.remaining_min
+        if remaining is None:
+            notes.append(f"{p.name}: printing with no reported time left; assumed 60 min")
+            remaining = 60.0
+        if status.activity == Activity.PAUSED:
+            notes.append(f"{p.name}: paused; planned as if it resumes now")
+        return pp.PrinterState(available_at_min=max(0.0, remaining), plate_on_bed=True)
+    if status.activity in (Activity.FINISHED, Activity.FAILED):
+        return pp.PrinterState(plate_on_bed=True)
+    return pp.PrinterState()
+
+
+def _planner_job(job: Job, copies: int, now: datetime) -> pp.Job:
+    key = f"#{job.id} {job.name}"
+    base: pp.Job | None = None
+    pf = job.file
+    if pf is not None and pf.analysis and "estimated_time_s" in pf.analysis:
+        base = pp.job_from_insight(pf.analysis, key, copies=copies, default_material="PLA")
+    if job.print_time_min or base is None:
+        minutes = job.print_time_min or (base.print_time_min if base else None)
+        if minutes is None:
+            raise ServiceError("no print time: upload a sliced file or set print_time_min")
+        spools = tuple(spool_text(m) for m in job.materials) or (
+            base.spools if base else ()
+        )
+        if not spools:
+            raise ServiceError("no material: set the job's materials (for example PLA:#161616)")
+        base = pp.Job(name=key, print_time_min=minutes, spools=spools, copies=copies,
+                      nozzle_mm=base.nozzle_mm if base else None,
+                      size_mm=base.size_mm if base else None,
+                      mass_g=base.mass_g if base else None,
+                      models=base.models if base else frozenset(), source=key)
+    elif job.materials:
+        base = _replace(base, spools=tuple(spool_text(m) for m in job.materials))
+    models = base.models
+    if job.printer_models:
+        models = frozenset(
+            pp.canonical_model_name(spec.full_name)
+            for spec in (printer_spec(k) for k in job.printer_models)
+            if spec is not None
+        )
+    due = None
+    if job.due_at is not None:
+        due = (job.due_at - now).total_seconds() / 60.0
+    return _replace(base, models=models, due_min=due, priority=job.priority, copies=copies)
+
+
+def _replace(job: pp.Job, **changes: Any) -> pp.Job:
+    import dataclasses
+
+    return dataclasses.replace(job, **changes)
+
+
+def build_input(
+    s: Session, statuses: Mapping[int, PrinterStatus], now: datetime
+) -> PlanInput:
+    fs = settings_svc.get(s)
+    notes: list[str] = []
+    printers: list[pp.Printer] = []
+    initial: dict[str, pp.PrinterState] = {}
+    printer_ids: dict[str, int] = {}
+    for p in s.scalars(select(Printer).order_by(Printer.name)):
+        spec = printer_spec(p.model_key)
+        model = pp.builtin_model(p.model_key) if spec else None
+        if model is None:
+            notes.append(f"{p.name}: model {p.model_key} unknown to the planner; skipped")
+            continue
+        status = statuses.get(p.id)
+        loaded: list[str] = []
+        if status is not None and status.link == Link.ONLINE:
+            for unit in status.ams:
+                for tray in unit.trays:
+                    spool = _spool(tray.material, tray.color_hex)
+                    if spool:
+                        loaded.append(spool)
+        per_unit = spec.ams_slots_per_unit if spec else 4
+        printers.append(
+            pp.Printer(
+                name=p.name,
+                model=model,
+                nozzle_mm=p.nozzle_mm,
+                ams_slots=p.ams_units * per_unit,
+                loaded=tuple(loaded),
+            )
+        )
+        initial[p.name] = _printer_state(p, status, notes)
+        printer_ids[p.name] = p.id
+    if not printers:
+        raise ServiceError("add a printer before planning")
+
+    # Copies already printing are not planned again.
+    printing: dict[int, int] = {}
+    for run in s.scalars(select(PrintRun).where(PrintRun.outcome == "running")):
+        if run.job_id:
+            printing[run.job_id] = printing.get(run.job_id, 0) + 1
+
+    planner_jobs: list[pp.Job] = []
+    job_ids: dict[str, int] = {}
+    skipped: list[dict[str, Any]] = []
+    for job in job_svc.list_all(s):
+        if job.status not in ("queued", "printing"):
+            continue
+        copies = job_svc.remaining_copies(job) - printing.get(job.id, 0)
+        if copies <= 0:
+            continue
+        try:
+            pj = _planner_job(job, copies, now)
+        except (ServiceError, pp.JobError) as exc:
+            skipped.append({"job_id": job.id, "name": job.name, "reason": str(exc)})
+            continue
+        planner_jobs.append(pj)
+        job_ids[pj.name] = job.id
+    try:
+        weekly = pp.parse_weekly(fs.operator_hours)
+    except pp.LabourError as exc:
+        raise ServiceError(f"operator hours: {exc}") from exc
+    labour = pp.Labour(weekly=weekly, operators=1, plate_change_min=fs.plate_change_min,
+                       material_change_min=fs.material_change_min)
+    return PlanInput(pp.Fleet(tuple(printers), labour), planner_jobs, initial, job_ids,
+                     printer_ids, skipped, notes)
+
+
+def plan(
+    s: Session,
+    statuses: Mapping[int, PrinterStatus],
+    now: datetime,
+    *,
+    strategy: str = "fill",
+    iterations: int = 300,
+    seed: int = 1,
+) -> dict[str, Any]:
+    if strategy not in pp.STRATEGIES:
+        raise ServiceError(f"strategy must be one of {', '.join(pp.STRATEGIES)}")
+    inp = build_input(s, statuses, now)
+    # The planner works in naive local minutes from the start.
+    start = now.astimezone().replace(tzinfo=None, second=0, microsecond=0)
+    schedule = pp.plan(inp.fleet, inp.jobs, start, strategy=strategy, initial=inp.initial)
+    objective_before = pp.evaluate(schedule).total
+    if iterations > 0 and schedule.assignments:
+        result = pp.improve(inp.fleet, inp.jobs, start, schedule,
+                            config=pp.SearchConfig(iterations=iterations, seed=seed))
+        schedule = result.schedule
+    metrics = pp.compute_metrics(schedule)
+    objective = pp.evaluate(schedule)
+    base = now.replace(second=0, microsecond=0)
+
+    def at(minutes: float) -> str:
+        return (base + timedelta(minutes=minutes)).isoformat()
+
+    return {
+        "generated_at": now.isoformat(),
+        "planner": f"printfarm-planner {pp.__version__}",
+        "strategy": strategy,
+        "assignments": [
+            {
+                "printer_id": inp.printer_ids[a.printer],
+                "printer": a.printer,
+                "job_id": inp.job_ids.get(a.plate.job.name),
+                "job": a.plate.job.name.split(" ", 1)[1],
+                "copy": a.plate.copy,
+                "setup_start": at(a.setup_start),
+                "start": at(a.start),
+                "end": at(a.end),
+                "material_change": a.material_change,
+                "spools": list(a.plate.job.spools),
+            }
+            for a in schedule.assignments
+        ],
+        "busy_until": {
+            inp.printer_ids[name]: at(st.available_at_min)
+            for name, st in inp.initial.items()
+            if st.available_at_min > 0
+        },
+        "unscheduled": [
+            {
+                "job_id": inp.job_ids.get(u.job.name),
+                "job": u.job.name.split(" ", 1)[1],
+                "reasons": u.reasons,
+            }
+            for u in schedule.unscheduled
+        ],
+        "skipped": inp.skipped,
+        "notes": inp.notes,
+        "metrics": {
+            "makespan_min": metrics.makespan_min,
+            "plates": metrics.plates,
+            "print_min": metrics.print_min,
+            "fleet_utilisation": metrics.fleet_utilisation,
+            "material_changes": metrics.material_changes,
+            "operator_tasks": metrics.operator_tasks,
+            "wait_off_hours_min": metrics.wait_off_hours_min,
+        },
+        "objective": {"before_search": objective_before, "total": objective.total},
+    }
