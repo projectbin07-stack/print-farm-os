@@ -25,7 +25,7 @@ the interface.*
 | **Live fleet** | Status, progress, layer, time left and ETA, nozzle and bed temperatures, AMS trays (material, colour, remaining %), and errors (print errors and HMS codes) for every printer, pushed to the browser over a WebSocket. Pause, resume and stop. |
 | **Discovery** | Finds Bambu printers on the LAN from their SSDP announcements. It only listens and needs no credentials. |
 | **Files** | Upload `.gcode`, `.gcode.3mf`, `.3mf` or `.stl`. Sliced files are analysed by [gcode-insight](https://github.com/projectbin07-stack/gcode-insight): print time, filament per tool, layers and the printer model they were sliced for. The plate preview the slicer stored in the file is shown wherever the file is used. Meshes are checked by [stl-doctor](https://github.com/projectbin07-stack/stl-doctor). |
-| **To do** | The operator's work list, most urgent first: printers that need attention, plates to clear, the next print for each free printer with the spools to load and where to find them, maintenance that is due, and jobs nothing can print, with the reasons. A printer cannot tell that its plate was taken off, so one click confirms it, and the plan waits for that. |
+| **To do** | The operator's work list, most urgent first: printers that need attention, plates to clear, the next print for each free printer with the spools to load and where to find them, orders that are ready to ship, maintenance that is due, and jobs nothing can print, with the reasons. A printer cannot tell that its plate was taken off, so one click confirms it, and the plan waits for that. |
 | **Queue** | Jobs with copies, priority, due dates, materials (`PLA:#161616`) and allowed printer models. Each running print is matched to its job by the name the printer reports, so copy counts advance by themselves. |
 | **Planning** | One click runs [printfarm-planner](https://github.com/projectbin07-stack/printfarm-planner) against the live farm. Busy printers are booked until their reported end, plates waiting on the bed get cleared, offline printers are left out, and loaded AMS spools are considered. The result is shown as a Gantt chart, with the reasons for anything it cannot schedule. |
 | **Inventory** | Spools with their weight, cost and location. A spool can be assigned to an AMS slot, in which case its weight follows the AMS-reported percentage, or is charged from the file's filament use when the AMS cannot estimate it. Low-stock warnings. |
@@ -69,7 +69,7 @@ The demo starts four simulated printers (two P1S, an A1 and an A1 mini) at 60× 
 separate demo database, with a small catalogue, two orders in production, a quote and spools.
 A simulated operator does what the **To do** page says: it takes finished plates off after a
 while (at once if you confirm them yourself) and starts the print the plan gives each free
-printer. Accept the quote and release it, and its plates are printed too; when the queue runs
+printer, and ships finished orders. Accept the quote and release it, and its plates are printed too; when the queue runs
 dry a new demo order arrives. Prints sometimes fail and filament is used up. Everything is marked
 *simulated*, and because time is compressed, recorded print hours and the time-based costs are
 60 times smaller than the plates' real figures.

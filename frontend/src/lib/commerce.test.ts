@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { PartCost, Product, SalesOrder, SalesOrderLine } from '../api/commerce';
 import {
   classifyMargin,
+  costDecimals,
+  costFigures,
   costRows,
   draftBody,
   draftEstimate,
@@ -13,6 +15,7 @@ import {
   formatAmount,
   formatCurrency,
   formatPercent,
+  formatUnitCost,
   isExpired,
   isoToLocalDate,
   isOverdue,
@@ -23,6 +26,7 @@ import {
   marginPct,
   missingList,
   missingReason,
+  moneyText,
   nextReference,
   orderActions,
   orderProgress,
@@ -226,6 +230,8 @@ describe('numbers', () => {
     expect(formatAmount(1593)).toBe('1,593.00');
     expect(formatAmount(1234567.891)).toBe('1,234,567.89');
     expect(formatAmount(999.999)).toBe('1,000.00');
+    // Half a cent rounds up, also where binary floats sit just below it.
+    expect(formatAmount(4.675)).toBe('4.68');
     expect(formatAmount(0)).toBe('0.00');
     expect(formatAmount(-150)).toBe('-150.00');
     expect(formatAmount(-0.001)).toBe('0.00');
@@ -236,6 +242,44 @@ describe('numbers', () => {
     expect(formatPercent(58.4)).toBe('58.4%');
     expect(formatPercent(-12)).toBe('-12.0%');
     expect(formatPercent(null)).toBeNull();
+  });
+
+  it('shows a per-part cost in cents unless cents would hide one of its figures', () => {
+    // A plate of 24 clips: the electricity of one clip is a fifth of a cent.
+    const clip = cost({ material: 0.0348, electricity: 0.0022, machine: 0.033, labour: 0.0375, failure_allowance: 0.0054, total: 0.1129 });
+    expect(costDecimals(costFigures(clip))).toBe(4);
+    expect(formatUnitCost(clip.total, 4)).toBe('0.1129');
+    expect(formatUnitCost(clip.electricity, 4)).toBe('0.0022');
+    expect(formatUnitCost(clip.machine, 4)).toBe('0.0330');
+    // An ordinary part: every figure shows in cents.
+    expect(costDecimals(costFigures(cost()))).toBe(2);
+    expect(formatUnitCost(4.675, 2)).toBe('4.68');
+    expect(formatUnitCost(0.0833, 2)).toBe('0.08');
+    expect(formatUnitCost(1234.5, 2)).toBe('1,234.50');
+    // A figure the server could not work out is 0 and decides nothing.
+    const unknown = cost({ material: 0, electricity: 0, machine: 0, labour: 0.9, failure_allowance: 0, total: null, per_plate: null, complete: false, missing: ['print time', 'filament weight'] });
+    expect(costDecimals(costFigures(unknown))).toBe(2);
+    expect(formatUnitCost(unknown.labour, 2)).toBe('0.90');
+    expect(costDecimals([])).toBe(2);
+    expect(costDecimals([null, undefined, 0, Number.NaN])).toBe(2);
+    expect(costDecimals([0.005])).toBe(2);
+    expect(costDecimals([-0.004])).toBe(4);
+    expect(formatUnitCost(null, 2)).toBeNull();
+    expect(formatUnitCost(Number.NaN, 4)).toBeNull();
+  });
+
+  it('writes a stored amount into its input with two decimals, or more where it has them', () => {
+    expect(moneyText(3)).toBe('3.00');
+    expect(moneyText(0.25)).toBe('0.25');
+    expect(moneyText(4.5)).toBe('4.50');
+    expect(moneyText(1200)).toBe('1200.00');
+    expect(moneyText(0.125)).toBe('0.125');
+    expect(moneyText(4.35)).toBe('4.35');
+    expect(moneyText(0)).toBe('0.00');
+    expect(moneyText(null)).toBe('');
+    expect(moneyText(undefined)).toBe('');
+    // What it writes is what the field reads back.
+    for (const v of [3, 0.25, 0.125, 4.35, 1200, 0.07]) expect(parseMoney(moneyText(v))).toEqual({ ok: true, value: v });
   });
 
   it('reads money fields strictly: empty is not set, anything unclear is refused', () => {
@@ -520,8 +564,8 @@ describe('the order draft', () => {
     expect(d.price).toBe('');
     expect(d.tax_pct).toBe('18');
     expect(d.lines.map((l) => [l.key, l.id, l.product_id, l.quantity, l.unit_price])).toEqual([
-      ['id:11', 11, 1, '100', '12'],
-      ['id:12', 12, null, '1', '150'],
+      ['id:11', 11, 1, '100', '12.00'],
+      ['id:12', 12, null, '1', '150.00'],
     ]);
     expect(sameDraft(d, toDraft(o))).toBe(true);
     expect(sameDraft({ ...d, notes: 'changed' }, toDraft(o))).toBe(false);
@@ -565,7 +609,7 @@ describe('the order draft', () => {
     // A charge needs words; a product line may leave them to the product's name.
     expect(Object.keys(p.lines['id:12'])).toEqual(['description']);
     expect(p.count).toBe(6);
-    expect(draftProblems({ ...good, tax_pct: '101' }).tax_pct).toBe('At most 100.');
+    expect(draftProblems({ ...good, tax_pct: '101' }).tax_pct).toBe('The tax rate cannot be more than 100.');
     expect(draftProblems({ ...good, reference: 'x'.repeat(65) }).reference).toBe('At most 64 characters.');
   });
 
@@ -635,7 +679,7 @@ describe('the product form', () => {
       print_time_min: '90',
       filament_g: '',
       materials: 'PETG:#0A6CFF, PLA',
-      unit_price: '12',
+      unit_price: '12.00',
     });
   });
 

@@ -85,6 +85,7 @@ BUSY = ("PREPARE", "RUNNING", "PAUSE")
 CLEAR_AFTER_MIN = (8.0, 25.0)  # simulated minutes a finished plate waits for the operator
 START_AFTER_MIN = 2.0  # simulated minutes between an empty bed and the next print
 NEW_ORDER_AFTER_MIN = 30.0  # simulated minutes of an empty queue before a new order arrives
+SHIP_AFTER_MIN = 90.0  # simulated minutes a finished order waits before it is shipped
 
 
 def make_printers() -> list[SimPrinter]:
@@ -294,6 +295,7 @@ class Operator:
         self._free_for: dict[str, float] = {}
         self._queue_empty_for = 0.0
         self._arrivals = 0
+        self._ready_for: dict[int, float] = {}
 
     async def run(self) -> None:
         while True:
@@ -328,7 +330,23 @@ class Operator:
                     board = tasks.build(s, self.hub.statuses(), now)
                 if self._start(s, p, sim, board):
                     self._free_for.pop(serial, None)
+            self._ship(s, minutes)
             self._new_order(s, minutes, now)
+
+    def _ship(self, s: Session, minutes: float) -> None:
+        """Finished orders stay on the To do page for a while, then go out."""
+        ready = {o.id: o for o in s.scalars(select(Order).where(Order.status == "ready"))}
+        self._ready_for = {oid: self._ready_for.get(oid, 0.0) + minutes for oid in ready}
+        for oid, waited in list(self._ready_for.items()):
+            if waited >= SHIP_AFTER_MIN:
+                orders.set_status(s, oid, "shipped")
+                events.record(
+                    s,
+                    "demo.shipped",
+                    f"Demo: order {ready[oid].reference} was shipped by the simulated operator",
+                    data={"order_id": oid},
+                )
+                del self._ready_for[oid]
 
     def _plate(self, s: Session, p: Printer, sim: SimPrinter, minutes: float) -> None:
         """A plate is on the bed: take it off when confirmed in the app, or after a while."""

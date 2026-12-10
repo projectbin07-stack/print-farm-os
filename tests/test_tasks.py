@@ -25,7 +25,8 @@ def lan(s: Session, name: str, n: int, **kw: object) -> int:
 
 
 def job(s: Session, name: str, mats: list[str], copies: int = 1, **kw: Any) -> int:
-    data = job_svc.JobInput(name=name, print_time_min=95, materials=mats, copies=copies, **kw)
+    kw.setdefault("print_time_min", 95)
+    data = job_svc.JobInput(name=name, materials=mats, copies=copies, **kw)
     return job_svc.create(s, data).id
 
 
@@ -63,6 +64,7 @@ def test_finished_plate_must_be_cleared_before_the_next_print(s: Session) -> Non
         "start_print": 1,
         "maintenance": 0,
         "unscheduled": 0,
+        "ship_order": 0,
     }
 
     printer_svc.set_bed_clear(s, pid, True)
@@ -209,3 +211,133 @@ def test_relative_times_and_durations() -> None:
         "1 h",
         "1 h 35 min",
     ]
+
+
+def test_orders_whose_plates_are_done_are_listed_for_shipping(s: Session) -> None:
+    from print_farm_os.services import orders
+    from print_farm_os.services import products as product_svc
+
+    clip = product_svc.create(
+        s,
+        product_svc.ProductInput(
+            name="Cable clip", parts_per_plate=24, print_time_min=95, filament_g=38
+        ),
+    )
+    late = orders.create(
+        s,
+        orders.OrderInput(
+            reference="SO-1",
+            customer_name="Acme",
+            due_at=T0 - timedelta(hours=3),
+            lines=[orders.LineInput(48, product_id=clip.id)],
+        ),
+    )
+    soon = orders.create(
+        s, orders.OrderInput(reference="SO-2", due_at=T0 + timedelta(hours=5, minutes=30))
+    )
+    job_svc.create(s, job_svc.JobInput(name="spare", print_time_min=10, order_id=soon.id))
+    waiting = orders.create(
+        s, orders.OrderInput(reference="SO-3", lines=[orders.LineInput(24, product_id=clip.id)])
+    )
+    orders.release(s, late.id)
+    orders.release(s, waiting.id)
+    s.refresh(soon)
+    for order in (late, soon):
+        for j in order.jobs:
+            j.copies_done, j.status = j.copies, "done"
+        orders.refresh_status(s, order)
+    assert (late.status, soon.status, waiting.status) == ("ready", "ready", "open")
+
+    board = tasks.build(s, {}, T0)
+    ship = by_kind(board, "ship_order")
+    assert [(t["title"], t["severity"]) for t in ship] == [
+        ("Pack and ship order SO-1", "warning"),  # overdue orders first, and flagged
+        ("Pack and ship order SO-2", "action"),
+    ]
+    assert ship[0]["detail"] == "every plate is done · 48 parts for Acme · was due 3 h ago"
+    assert ship[1]["detail"] == "every plate is done · 1 plate · due in 5 h 30 min"
+    assert ship[0]["action"] == {"type": "open", "href": f"/orders/{late.id}"}
+    assert board["summary"]["ship_order"] == 2
+
+    orders.set_status(s, late.id, "shipped")
+    assert [t["title"] for t in by_kind(tasks.build(s, {}, T0), "ship_order")] == [
+        "Pack and ship order SO-2"
+    ]
+
+
+def _first_prints(plan: dict[str, Any], free: set[int]) -> dict[int, tuple[Any, ...]]:
+    out: dict[int, tuple[Any, ...]] = {}
+    for a in sorted(plan["assignments"], key=lambda a: a["setup_start"]):
+        if a["printer_id"] in free and a["printer_id"] not in out:
+            out[a["printer_id"]] = (a["job_id"], a["copy"], a["start"], a["end"])
+    return out
+
+
+def test_next_prints_match_the_full_plan_without_planning_the_backlog(s: Session) -> None:
+    from print_farm_os.services import planning
+
+    ids = [lan(s, f"P{n}", n, model_key=("p1s", "a1", "a1-mini")[n % 3]) for n in range(1, 6)]
+    statuses = {
+        pid: st(pid, Activity.IDLE, None, ams=[AmsUnit(0, [AmsTray(0, 0, "PLA", "#161616")])])
+        for pid in ids
+    }
+    # One urgent job with more copies than there are printers, others behind it, one of them
+    # tied to a model, and a long tail that must not matter.
+    job(s, "clip", ["PLA:#161616"], copies=40, due_at=T0 + timedelta(hours=4))
+    job(s, "lid", ["PLA:#161616"], copies=3, print_time_min=200, due_at=T0 + timedelta(hours=9))
+    job(s, "mini-only", ["PLA:#161616"], copies=6, printer_models=["a1-mini"], priority=5)
+    for n in range(25):
+        job(s, f"tail-{n}", ["PLA:#161616"], copies=8, print_time_min=30 + 7 * n)
+    free = set(ids)
+
+    full = planning.plan(s, statuses, T0, iterations=0)
+    plan, first = tasks.next_prints(s, statuses, T0, free, {})
+    assert {pid: (a["job_id"], a["copy"], a["start"], a["end"]) for pid, a in first.items()} == (
+        _first_prints(full, free)
+    )
+    assert len(first) == len(ids)
+    # The point of it: a fraction of the plates were planned.
+    assert len(plan["assignments"]) < len(full["assignments"]) / 4
+
+    # With one printer free there is exactly one plate to choose: one pass, one copy each.
+    one = {ids[0]}
+    _, single = tasks.next_prints(s, statuses, T0, one, {})
+    assert {p: (a["job_id"], a["copy"], a["start"], a["end"]) for p, a in single.items()} == (
+        _first_prints(full, one)
+    )
+
+
+def test_copies_of_one_job_are_numbered_down_the_list(s: Session) -> None:
+    a = lan(s, "P1S-1", 1)
+    b = lan(s, "P1S-2", 2)
+    c = lan(s, "P1S-3", 3)
+    jid = job(s, "clip", ["PLA"], copies=6)
+    job_svc.get(s, jid).copies_done = 2
+    printer_svc.get(s, a).bed_clear = False  # its start is behind a plate change
+    statuses = {pid: st(pid, Activity.IDLE, None) for pid in (a, b, c)}
+    starts = by_kind(tasks.build(s, statuses, T0), "start_print")
+    assert [(t["printer"], t["copy"], t["blocked_by"]) for t in starts] == [
+        ("P1S-2", 3, None),
+        ("P1S-3", 4, None),
+        ("P1S-1", 5, f"clear_plate:{a}"),
+    ]
+    assert starts[0]["detail"].startswith("copy 3 of 6")
+
+
+def test_reasons_for_an_unschedulable_job_are_readable(s: Session) -> None:
+    assert tasks.why_not({"A": ["bed too small"], "B": ["bed too small"]}) == "bed too small"
+    assert (
+        tasks.why_not({"A": ["bed too small", "printer is offline"], "B": ["bed too small"]})
+        == "bed too small; printer is offline (A)"
+    )
+    assert tasks.why_not({"A": ["no AMS"]}) == "no AMS (A)"
+    assert tasks.why_not({"A": [], "B": []}) == "cannot run it"
+    assert tasks.why_not({}) == "no printer can run it"
+
+    pid = lan(s, "A1-1", 1, model_key="a1")
+    job(s, "x1-part", ["PLA"], printer_models=["x1c"])
+    board = tasks.build(s, {pid: st(pid, Activity.IDLE, None)}, T0)
+    (stuck,) = by_kind(board, "unscheduled")
+    # The job is limited to a model in the queue; nothing was "sliced for" anything.
+    assert stuck["detail"].startswith("limited to ") and "sliced for" not in stuck["detail"]
+    assert "A1-1" in stuck["detail"] or "printer is" in stuck["detail"]

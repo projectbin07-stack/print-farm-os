@@ -19,6 +19,8 @@ const KINDS: Record<string, KindMeta> = {
   attention: { label: 'Needs attention', tab: 'Attention', icon: 'alert' },
   clear_plate: { label: 'Clear plate', tab: 'Clear plate', icon: 'plate' },
   start_print: { label: 'Start print', tab: 'Start print', icon: 'play' },
+  // Not in TASK_KINDS: its count appears in the strip only while an order is waiting to ship.
+  ship_order: { label: 'Ship order', tab: 'Ship', icon: 'orders' },
   maintenance: { label: 'Maintenance', tab: 'Maintenance', icon: 'maintenance' },
   unscheduled: { label: 'Cannot be scheduled', tab: 'Unscheduled', icon: 'queue' },
 };
@@ -61,10 +63,14 @@ export function severityLabel(severity: string): string {
   }
 }
 
-/** Errors and warnings show an alert; everything else shows what kind of work it is. */
+/**
+ * The icon says what kind of work it is; the badge's tone carries the severity. A kind this
+ * version does not know shows an alert when it is a warning or an error.
+ */
 export function taskIcon(task: Pick<FarmTask, 'kind' | 'severity'>): string {
-  if (task.severity === 'error' || task.severity === 'warning') return 'alert';
-  return kindMeta(task.kind).icon;
+  const known = KINDS[task.kind];
+  if (known) return known.icon;
+  return task.severity === 'error' || task.severity === 'warning' ? 'alert' : 'info';
 }
 
 /** Tasks someone has to act on: everything except purely informational entries. */
@@ -207,6 +213,7 @@ export function queueHref(task: Pick<FarmTask, 'job_id'>): string {
 export function openLabel(href: string): string {
   const path = href.split(/[?#]/)[0];
   if (/^\/printers\/\d+/.test(path)) return 'Open printer';
+  if (/^\/orders\/\d+/.test(path)) return 'Open order';
   const page: Record<string, string> = {
     '/printers': 'Open printers',
     '/queue': 'Open queue',

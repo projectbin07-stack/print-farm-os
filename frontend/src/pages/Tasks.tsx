@@ -53,12 +53,13 @@ export function TasksPage() {
         <div className="tabs task-tabs" role="tablist" aria-label="Filter by kind of task">
           <button role="tab" aria-selected={active === 'all'} onClick={() => setKind('all')}>
             All
-            <span className="count">{tasks.length}</span>
+            {/* no count until the list has loaded: an unknown number must not read as 0 */}
+            {board && <span className="count">{tasks.length}</span>}
           </button>
           {counts.map((k) => (
             <button key={k.kind} role="tab" aria-selected={active === k.kind} onClick={() => setKind(k.kind)}>
               {k.label}
-              <span className="count">{k.count}</span>
+              {board && <span className="count">{k.count}</span>}
             </button>
           ))}
         </div>

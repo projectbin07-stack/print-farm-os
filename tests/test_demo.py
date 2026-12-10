@@ -263,3 +263,22 @@ def test_a_new_order_arrives_when_the_queue_runs_dry(db: Database) -> None:
         assert "simulated customer" in arrived.message
     op.step(60.0)  # there is work again: no further order
     assert counts(db)["Order"] == 4
+
+
+def test_finished_orders_wait_on_the_board_and_are_then_shipped(db: Database) -> None:
+    _sims, _hub, op = demo_farm(db)
+    with db.session() as s:
+        first = s.scalar(select(Order).where(Order.reference == "SO-1041"))
+        assert first is not None
+        for job in first.jobs:
+            job.copies_done, job.status = job.copies, "done"
+        orders.refresh_status(s, first)
+        assert first.status == "ready"
+    op.step(60.0)
+    with db.session() as s:
+        assert orders.get(s, first.id).status == "ready"  # still on the To do page
+    op.step(40.0)
+    with db.session() as s:
+        assert orders.get(s, first.id).status == "shipped"
+        shipped = s.scalars(select(Event).where(Event.kind == "demo.shipped")).one()
+        assert shipped.message == "Demo: order SO-1041 was shipped by the simulated operator"

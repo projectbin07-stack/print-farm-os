@@ -1,8 +1,9 @@
 """The operator's work list: what needs a person at a printer right now.
 
 Built from live printer state, the bed flag, the planner's next plate for every free printer,
-loaded and stored spools, and overdue maintenance. Nothing here starts a print: a
-``start_print`` task tells the operator which plate to send from the slicer.
+loaded and stored spools, orders whose plates are all done, and overdue maintenance. Nothing
+here starts a print: a ``start_print`` task tells the operator which plate to send from the
+slicer.
 """
 
 from __future__ import annotations
@@ -14,13 +15,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db.models import Job, Printer, PrintRun, Spool
+from ..db.models import Job, Order, Printer, PrintRun, Spool
 from ..live.status import Activity, Link, PrinterStatus
 from . import ServiceError, maintenance, planning
+from . import jobs as job_svc
 from .registry import base_polymer
 
 ACTIVE = (Activity.PREPARING, Activity.PRINTING, Activity.PAUSED)
-KINDS = ("attention", "clear_plate", "start_print", "maintenance", "unscheduled")
+KINDS = ("attention", "clear_plate", "start_print", "ship_order", "maintenance", "unscheduled")
 _OUTCOME_WORDS = {
     "success": "finished",
     "failed": "failed",
@@ -51,6 +53,64 @@ def duration(minutes: float) -> str:
     if hours and mins:
         return f"{hours} h {mins} min"
     return f"{hours} h" if hours else f"{mins} min"
+
+
+def why_not(reasons: Mapping[str, list[str]]) -> str:
+    """Why no printer can run a job: each reason once, with the printers it applies to."""
+    printers_of: dict[str, list[str]] = {}
+    for printer, items in reasons.items():
+        for reason in items or ["cannot run it"]:
+            printers_of.setdefault(reason, []).append(printer)
+    everyone = len(reasons)
+    parts = []
+    for reason, printers in printers_of.items():
+        if len(printers) == everyone:
+            parts.append(reason if everyone > 1 else f"{reason} ({printers[0]})")
+        else:
+            parts.append(f"{reason} ({', '.join(sorted(printers))})")
+    return "; ".join(parts) or "no printer can run it"
+
+
+def next_prints(
+    s: Session,
+    statuses: Mapping[int, PrinterStatus],
+    now: datetime,
+    free: set[int],
+    printing: Mapping[int, int],
+) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
+    """The plan's first print for every free printer, without planning the whole backlog.
+
+    Returns the (partial) plan and, per free printer, its first assignment. The planner's
+    cost grows with the square of the number of plates, and a backlog can hold thousands,
+    but what each free printer should start now depends only on the first few. So the queue
+    is planned with one copy of every job, and the jobs that come out first are planned again
+    with as many copies as there are free printers, until the answer no longer changes. The
+    result is the same first print per printer as planning every copy.
+    """
+    cap = max(1, len(free))
+    wide: set[int] = set()
+
+    def copies(job_id: int) -> int:
+        return cap if job_id in wide else 1
+
+    while True:
+        plan = planning.plan(s, statuses, now, iterations=0, copy_cap=copies)
+        first: dict[int, dict[str, Any]] = {}
+        for a in sorted(plan["assignments"], key=lambda a: a["setup_start"]):
+            if a["printer_id"] in free and a["printer_id"] not in first:
+                first[a["printer_id"]] = a
+        if cap == 1:
+            return plan, first
+        more = set()
+        for a in first.values():
+            job = s.get(Job, a["job_id"]) if a["job_id"] is not None else None
+            if job is None or job.id in wide:
+                continue
+            if job_svc.remaining_copies(job) - printing.get(job.id, 0) > 1:
+                more.add(job.id)
+        if not more:
+            return plan, first
+        wide.update(more)
 
 
 def _task(kind: str, key: str, severity: str, title: str, **fields: Any) -> dict[str, Any]:
@@ -231,24 +291,27 @@ def build(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> d
                     )
                 )
 
+    printing: dict[int, int] = {}
+    for run in s.scalars(select(PrintRun).where(PrintRun.outcome == "running")):
+        if run.job_id:
+            printing[run.job_id] = printing.get(run.job_id, 0) + 1
     plan: dict[str, Any] | None = None
+    first: dict[int, dict[str, Any]] = {}
     try:
-        # The greedy pass only: fast enough to run on every refresh.
-        plan = planning.plan(s, statuses, now, iterations=0)
+        plan, first = next_prints(s, statuses, now, free, printing)
     except ServiceError as exc:
         notes.append(str(exc))
     if plan is not None:
         notes.extend(plan["notes"])
-        printing: dict[int, int] = {}
-        for run in s.scalars(select(PrintRun).where(PrintRun.outcome == "running")):
-            if run.job_id:
-                printing[run.job_id] = printing.get(run.job_id, 0) + 1
-        seen: set[int] = set()
-        for a in sorted(plan["assignments"], key=lambda a: a["setup_start"]):
+        # In the order the list shows them (printers that can start now first), so that the
+        # copy numbers of one job count upwards down the list.
+        shown = sorted(
+            first.values(),
+            key=lambda a: (not by_id[a["printer_id"]].bed_clear, a["start"], a["printer"]),
+        )
+        numbered: dict[int, int] = {}
+        for a in shown:
             pid = a["printer_id"]
-            if pid in seen or pid not in free:
-                continue
-            seen.add(pid)
             p = by_id[pid]
             job = s.get(Job, a["job_id"]) if a["job_id"] is not None else None
             loaded = loaded_spools(statuses.get(pid))
@@ -267,7 +330,8 @@ def build(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> d
             end = datetime.fromisoformat(a["end"])
             copy = a["copy"]
             if job is not None:
-                copy += job.copies_done + printing.get(job.id, 0)
+                numbered[job.id] = numbered.get(job.id, 0) + 1
+                copy = job.copies_done + printing.get(job.id, 0) + numbered[job.id]
             detail = f"{duration((end - start).total_seconds() / 60)}"
             if job is not None:
                 detail = f"copy {copy} of {job.copies} · {detail}"
@@ -303,7 +367,7 @@ def build(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> d
                     str(u["job_id"]),
                     "warning",
                     f"{u['job']} cannot be scheduled",
-                    detail="; ".join(u["reasons"]),
+                    detail=why_not(u["reasons"]),
                     job_id=u["job_id"],
                     job=u["job"],
                     action={"type": "open", "href": "/queue"},
@@ -322,6 +386,34 @@ def build(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> d
                     action={"type": "open", "href": "/queue"},
                 )
             )
+
+    ready = select(Order).where(Order.status == "ready")
+    for o in s.scalars(ready.order_by(Order.due_at.is_(None), Order.due_at, Order.id)):
+        parts = sum(line.quantity for line in o.lines if line.product_id is not None)
+        plates = sum(j.copies for j in o.jobs if j.status != "cancelled")
+        if parts:
+            what = f"{parts} part{'' if parts == 1 else 's'}"
+        else:
+            what = f"{plates} plate{'' if plates == 1 else 's'}"
+        if o.customer is not None:
+            what += f" for {o.customer.name}"
+        late = o.due_at is not None and o.due_at < now
+        if o.due_at is None:
+            when = ""
+        elif late:
+            when = f" · was due {ago(now, o.due_at)}"
+        else:
+            when = f" · due in {duration((o.due_at - now).total_seconds() / 60)}"
+        tasks.append(
+            _task(
+                "ship_order",
+                str(o.id),
+                "warning" if late else "action",
+                f"Pack and ship order {o.reference}",
+                detail=f"every plate is done · {what}{when}",
+                action={"type": "open", "href": f"/orders/{o.id}"},
+            )
+        )
 
     for m in maintenance.overview(s, now):
         if m["state"] != "overdue":
@@ -349,10 +441,12 @@ def build(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> d
             order = 2
         elif kind == "start_print":
             order = 3 if t["blocked_by"] is None else 4
-        elif kind == "maintenance":
+        elif kind == "ship_order":
             order = 5
-        else:
+        elif kind == "maintenance":
             order = 6
+        else:
+            order = 7
         return (order, t["start"] or "", t["printer"] or t["title"])
 
     tasks.sort(key=rank)

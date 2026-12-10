@@ -86,11 +86,15 @@ describe('kind and severity', () => {
     expect(severityLabel('action')).toBe('To do');
     expect(severityLabel('something_new')).toBe('something_new');
   });
-  it('shows an alert for errors and warnings, the kind of work otherwise', () => {
+  it('shows the kind of work; an unknown kind shows an alert when it is a warning or an error', () => {
     expect(taskIcon({ kind: 'attention', severity: 'error' })).toBe('alert');
-    expect(taskIcon({ kind: 'unscheduled', severity: 'warning' })).toBe('alert');
+    expect(taskIcon({ kind: 'attention', severity: 'warning' })).toBe('alert');
+    expect(taskIcon({ kind: 'unscheduled', severity: 'warning' })).toBe('queue');
+    expect(taskIcon({ kind: 'maintenance', severity: 'warning' })).toBe('maintenance');
     expect(taskIcon({ kind: 'clear_plate', severity: 'action' })).toBe('plate');
     expect(taskIcon({ kind: 'start_print', severity: 'action' })).toBe('play');
+    expect(taskIcon({ kind: 'something_new', severity: 'error' })).toBe('alert');
+    expect(taskIcon({ kind: 'something_new', severity: 'info' })).toBe('info');
   });
 });
 
@@ -230,6 +234,12 @@ describe('links', () => {
     expect(taskHref(clear)).toBe('/printers/1');
     expect(taskHref(task({ kind: 'attention', action: { type: 'open', href: '/printers/4' } }))).toBe('/printers/4');
     expect(taskHref(task({ kind: 'maintenance', action: { type: 'open', href: '/maintenance' } }))).toBe('/maintenance');
+    // An order that is ready to ship leads to that order.
+    const ship = task({ kind: 'ship_order', printer_id: null, action: { type: 'open', href: '/orders/7' } });
+    expect(taskHref(ship)).toBe('/orders/7');
+    expect(openLabel('/orders/7')).toBe('Open order');
+    expect(kindMeta('ship_order')).toEqual({ label: 'Ship order', tab: 'Ship', icon: 'orders' });
+    expect(kindCounts([ship]).at(-1)).toEqual({ kind: 'ship_order', label: 'Ship', count: 1 });
     expect(taskHref(task({ kind: 'unscheduled', printer_id: null, action: null }))).toBe('/tasks');
     expect(taskHref(task({ kind: 'attention', printer_id: null, action: { type: 'open', href: 'https://example.com' } }))).toBe('/tasks');
   });

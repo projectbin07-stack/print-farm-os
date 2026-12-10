@@ -10,10 +10,12 @@ import { EventsPage } from './pages/Events';
 import { FilesPage } from './pages/Files';
 import { InventoryPage } from './pages/Inventory';
 import { MaintenancePage } from './pages/Maintenance';
+import { OrderDetailPage } from './pages/OrderDetail';
 import { OrdersPage } from './pages/Orders';
 import { PlanPage } from './pages/Plan';
 import { PrinterDetailPage } from './pages/PrinterDetail';
 import { PrintersPage } from './pages/Printers';
+import { ProductsPage } from './pages/Products';
 import { QueuePage } from './pages/Queue';
 import { SettingsPage } from './pages/Settings';
 import { TasksPage } from './pages/Tasks';
@@ -26,6 +28,7 @@ const NAV: { to: string; label: string; icon: string }[] = [
   { to: '/plan', label: 'Plan', icon: 'plan' },
   { to: '/files', label: 'Files', icon: 'files' },
   { to: '/inventory', label: 'Inventory', icon: 'inventory' },
+  { to: '/products', label: 'Products', icon: 'cube' },
   { to: '/orders', label: 'Orders', icon: 'orders' },
   { to: '/maintenance', label: 'Maintenance', icon: 'maintenance' },
   { to: '/analytics', label: 'Analytics', icon: 'analytics' },
@@ -143,7 +146,9 @@ export function App() {
           <Route path="/plan" element={<PlanPage />} />
           <Route path="/files" element={<FilesPage />} />
           <Route path="/inventory" element={<InventoryPage />} />
+          <Route path="/products" element={<ProductsPage />} />
           <Route path="/orders" element={<OrdersPage />} />
+          <Route path="/orders/:id" element={<OrderDetailPage />} />
           <Route path="/maintenance" element={<MaintenancePage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/events" element={<EventsPage />} />

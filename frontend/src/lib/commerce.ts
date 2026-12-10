@@ -136,15 +136,35 @@ export function round2(v: number): number {
 /** An amount with two decimals and thousands separators, like the printed quote: 1,593.00. */
 export function formatAmount(v: number | null | undefined): string | null {
   if (v == null || !Number.isFinite(v)) return null;
-  const [whole, frac] = Math.abs(v).toFixed(2).split('.');
+  const rounded = round2(Math.abs(v));
+  const [whole, frac] = rounded.toFixed(2).split('.');
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const negative = v < 0 && Number(Math.abs(v).toFixed(2)) !== 0;
+  const negative = v < 0 && rounded !== 0;
   return `${negative ? '-' : ''}${grouped}.${frac}`;
 }
 
 export function formatCurrency(v: number | null | undefined, currency: string): string | null {
   const amount = formatAmount(v);
   return amount == null ? null : `${amount} ${currency}`;
+}
+
+/** Every figure of one part's cost. A figure the server could not work out is 0 here. */
+export function costFigures(cost: PartCost): number[] {
+  return [cost.material, cost.electricity, cost.machine, cost.labour, cost.failure_allowance, cost.total ?? 0];
+}
+
+/**
+ * Decimals for the figures of one part's cost. Cents are enough unless they would hide a
+ * figure: the electricity of a clip that costs 0.11 to make is 0.0022, not 0.00.
+ */
+export function costDecimals(figures: (number | null | undefined)[]): 2 | 4 {
+  return figures.some((v) => v != null && Number.isFinite(v) && v !== 0 && Math.abs(v) < 0.005) ? 4 : 2;
+}
+
+/** A per-part cost at the precision `costDecimals` chose for its breakdown. */
+export function formatUnitCost(v: number | null | undefined, decimals: 2 | 4): string | null {
+  if (v == null || !Number.isFinite(v)) return null;
+  return decimals === 2 ? formatAmount(v) : v.toFixed(4);
 }
 
 /** A percentage the server already expressed in percent: 58.4 -> "58.4%". */
@@ -423,6 +443,13 @@ function numberText(v: number | null | undefined): string {
   return v == null ? '' : String(v);
 }
 
+/** A stored amount as the text of its input: two decimals, more only where the amount has them. */
+export function moneyText(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '';
+  const fixed = v.toFixed(2);
+  return Number(fixed) === v ? fixed : String(v);
+}
+
 export function toDraft(o: SalesOrder): OrderDraft {
   return {
     reference: o.reference,
@@ -430,7 +457,7 @@ export function toDraft(o: SalesOrder): OrderDraft {
     customer_email: o.customer_email,
     due_at: isoToLocalInput(o.due_at),
     valid_until: isoToLocalDate(o.valid_until),
-    price: numberText(o.price),
+    price: moneyText(o.price),
     tax_pct: numberText(o.tax_pct),
     notes: o.notes,
     lines: o.lines.map((l) => ({
@@ -439,7 +466,7 @@ export function toDraft(o: SalesOrder): OrderDraft {
       product_id: l.product_id,
       description: l.description,
       quantity: String(l.quantity),
-      unit_price: numberText(l.unit_price),
+      unit_price: moneyText(l.unit_price),
     })),
   };
 }
@@ -469,16 +496,16 @@ export function draftProblems(d: OrderDraft): DraftProblems {
   const out: DraftProblems = { lines: {}, count: 0 };
   if (!d.reference.trim()) out.reference = 'Enter a reference.';
   else if (d.reference.trim().length > 64) out.reference = 'At most 64 characters.';
-  if (!parseMoney(d.price).ok) out.price = 'Enter an amount such as 1200 or 1200.50, or leave it empty.';
+  if (!parseMoney(d.price).ok) out.price = 'The agreed total must be an amount such as 1200 or 1200.50, or empty.';
   const tax = parseMoney(d.tax_pct);
-  if (!tax.ok || tax.value == null) out.tax_pct = 'Enter a rate from 0 to 100 (0 for no tax).';
-  else if (tax.value > 100) out.tax_pct = 'At most 100.';
+  if (!tax.ok || tax.value == null) out.tax_pct = 'The tax rate must be a number from 0 to 100 (0 for no tax).';
+  else if (tax.value > 100) out.tax_pct = 'The tax rate cannot be more than 100.';
   for (const line of d.lines) {
     const p: LineProblems = {};
     if (line.product_id == null && !line.description.trim()) p.description = 'Describe what this line is for.';
-    else if (line.description.trim().length > 255) p.description = 'At most 255 characters.';
-    if (parseCount(line.quantity) == null) p.quantity = 'A whole number, 1 or more.';
-    if (!parseMoney(line.unit_price).ok) p.unit_price = 'An amount such as 12 or 12.50.';
+    else if (line.description.trim().length > 255) p.description = 'The description can have at most 255 characters.';
+    if (parseCount(line.quantity) == null) p.quantity = 'The quantity must be a whole number, 1 or more.';
+    if (!parseMoney(line.unit_price).ok) p.unit_price = 'The unit price must be an amount such as 12 or 12.50, or empty.';
     if (Object.keys(p).length > 0) out.lines[line.key] = p;
   }
   out.count =
@@ -562,7 +589,7 @@ export function productToForm(p: Product | null): ProductForm {
     filament_g: numberText(p?.filament_g),
     materials: (p?.materials ?? []).join(', '),
     printer_models: p?.printer_models ?? [],
-    unit_price: numberText(p?.unit_price),
+    unit_price: moneyText(p?.unit_price),
     active: p?.active ?? true,
     notes: p?.notes ?? '',
   };

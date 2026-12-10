@@ -1,0 +1,463 @@
+/* Products, orders and quotes. Built on the tokens and components of styles.css; every
+   class here is prefixed co- so nothing collides with the rest of the app. */
+
+/* ---------- shared ---------- */
+
+/* A figure the server could not work out. The reason is always next to it or in its title. */
+.co-unknown {
+  color: var(--text-2);
+}
+.co-unknown-why {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  white-space: normal;
+}
+.co-margin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.co-tabs {
+  padding: 0 var(--s2);
+  overflow-x: auto;
+}
+.co-tabs button {
+  flex: none;
+  white-space: nowrap;
+}
+.co-head-text {
+  margin-right: auto;
+  min-width: 0;
+}
+.co-head-text .sub {
+  color: var(--text-2);
+}
+
+/* Tables that become a list of cards on a phone: each cell carries its column name. */
+.co-table .tbl {
+  min-width: 960px;
+}
+.co-table.wide .tbl {
+  min-width: 1080px;
+}
+.co-table td .progress-row {
+  min-width: 120px;
+}
+@media (max-width: 720px) {
+  .co-table .tbl,
+  .co-table.wide .tbl {
+    min-width: 0;
+    display: block;
+  }
+  .co-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .co-table tbody {
+    display: block;
+  }
+  .co-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s2) var(--s3);
+    padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--border);
+  }
+  .co-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .co-table tbody td,
+  .co-table tbody td.num {
+    display: block;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    min-width: 0;
+  }
+  .co-table tbody td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+  }
+  .co-table tbody td.co-span,
+  .co-table tbody td.actions {
+    grid-column: 1 / -1;
+    width: auto;
+    text-align: left;
+  }
+  .co-table .tbl tbody tr:hover td {
+    background: transparent;
+  }
+  .co-table tbody tr.co-detail-row {
+    display: block;
+    padding: 0;
+  }
+  /* The toggle keeps its hit area but its figure lines up with the other values. */
+  .co-table .co-cost-toggle {
+    margin-left: -7px;
+  }
+}
+
+/* ---------- products ---------- */
+
+.co-inactive .cell-title {
+  color: var(--text-2);
+}
+.co-cost-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 1px 2px 1px 6px;
+  margin: -2px -3px -2px 0;
+  cursor: pointer;
+}
+.co-cost-toggle:hover {
+  background: var(--surface-3);
+  border-color: var(--border);
+}
+.co-cost-toggle svg {
+  color: var(--text-3);
+  transition: transform 0.12s ease-out;
+}
+.co-cost-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .co-cost-toggle svg {
+    transition: none;
+  }
+}
+.tbl tbody tr.co-detail-row td,
+.tbl tbody tr.co-detail-row:hover td {
+  background: var(--surface-2);
+  padding: var(--s4);
+}
+.co-breakdown {
+  display: grid;
+  grid-template-columns: auto minmax(220px, 300px) minmax(220px, 300px) minmax(0, 1fr);
+  gap: var(--s4) var(--s6);
+  align-items: start;
+}
+.co-breakdown[data-thumb='no'] {
+  grid-template-columns: minmax(220px, 300px) minmax(220px, 300px) minmax(0, 1fr);
+}
+.co-breakdown h4 {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: var(--s2);
+}
+.co-breakdown-note {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  max-width: 44ch;
+}
+.co-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px var(--s4);
+  margin: 0;
+}
+.co-rows dt {
+  color: var(--text-2);
+}
+.co-rows dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.co-rows .co-sum {
+  color: var(--text);
+  font-weight: 600;
+  border-top: 1px solid var(--border-strong);
+  padding-top: 5px;
+  margin-top: 3px;
+}
+.co-input-action {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.co-input-action .input {
+  flex: 1;
+}
+.co-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .co-breakdown,
+  .co-breakdown[data-thumb='no'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .co-breakdown .thumb[data-size='lg'] {
+    width: 96px;
+    height: 96px;
+  }
+}
+
+/* ---------- order detail ---------- */
+
+.co-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--s4);
+  align-items: start;
+}
+.co-order > .stack {
+  gap: var(--s4);
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .co-order {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.co-crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  margin-right: auto;
+  min-width: 0;
+}
+.co-crumb h1 {
+  overflow-wrap: anywhere;
+}
+
+.co-line-head,
+.co-line-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 116px 116px 30px;
+  gap: var(--s2);
+  align-items: start;
+}
+.co-line-head {
+  padding: 7px var(--s4);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.co-line-head .num {
+  text-align: right;
+}
+.co-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.co-line {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border);
+}
+.co-line-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* On a wide screen the column heads name the fields; the labels stay for screen readers. */
+.co-line-field > label,
+.co-line-amount > .co-line-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+.co-line-field .input {
+  text-align: inherit;
+}
+.co-line-field.num .input {
+  text-align: right;
+}
+.co-line-field .input[readonly] {
+  background: var(--surface-2);
+  color: var(--text-2);
+  border-style: dashed;
+  cursor: default;
+}
+.co-line-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding-top: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.co-line-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--s3);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.co-line-facts .co-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.co-line-facts .co-fact svg {
+  color: var(--text-3);
+  flex: none;
+}
+.co-line-facts .progress {
+  width: 72px;
+  flex: none;
+}
+.co-line-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.co-line-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.co-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s2) var(--s3);
+  padding: var(--s3) var(--s4);
+  background: var(--surface-2);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.co-add .field {
+  flex: 1 1 260px;
+  max-width: 460px;
+}
+.co-add-or {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  align-self: center;
+  padding-top: 18px;
+}
+
+.co-money {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px var(--s3);
+  align-items: center;
+  margin: 0;
+}
+.co-money dt {
+  color: var(--text-2);
+  min-width: 0;
+}
+.co-money dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.co-money .co-grand {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  border-top: 1px solid var(--border-strong);
+  padding-top: var(--s2);
+  margin-top: 2px;
+}
+.co-money .input.sm {
+  width: 104px;
+  text-align: right;
+}
+.co-money .co-pct {
+  width: 64px;
+}
+.co-money label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.co-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.co-error {
+  font-size: var(--fs-xs);
+  color: var(--bad);
+}
+
+.co-savebar {
+  position: sticky;
+  bottom: var(--s3);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3) var(--s2) var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+.co-savebar-text {
+  margin-right: auto;
+  min-width: 0;
+}
+.co-savebar-text[data-tone='bad'] {
+  color: var(--bad);
+}
+
+@media (max-width: 700px) {
+  .co-line-head {
+    display: none;
+  }
+  .co-line-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px;
+    align-items: end;
+  }
+  .co-line-field.co-desc {
+    grid-column: 1 / -1;
+  }
+  .co-line-field > label,
+  .co-line-amount > .co-line-label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    display: block;
+  }
+  .co-line-field.num .input {
+    text-align: left;
+  }
+  .co-line-amount {
+    grid-column: 1 / 3;
+    text-align: left;
+    padding-top: 0;
+  }
+  .co-add-or {
+    display: none;
+  }
+}

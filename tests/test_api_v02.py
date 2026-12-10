@@ -54,6 +54,7 @@ def test_task_board_over_http(client: TestClient) -> None:  # noqa: F811
         "start_print",
         "maintenance",
         "unscheduled",
+        "ship_order",
     }
     assert board["generated_at"]
 

@@ -15,8 +15,8 @@ printers**: this release adds a read-only check that makes doing so safe
 
 - **To do: the operator's work list.** One page (and a panel on the dashboard) that says what to
   do next, most urgent first: printers that need attention, plates to clear, the next print for
-  each free printer with the spools to load and where suitable spools are, maintenance that is
-  due, and queued jobs no printer can take, with the reasons. It follows the live printer states
+  each free printer with the spools to load and where suitable spools are, orders that are
+  ready to ship, maintenance that is due, and queued jobs no printer can take, with the reasons. It follows the live printer states
   and a fast plan of the queue. API: `GET /tasks`.
 - **Plate-clear confirmation.** A printer reports "finished" until its next print and cannot
   tell that the plate was taken off, so an operator confirms it with one click. The planner
@@ -66,8 +66,8 @@ printers**: this release adds a read-only check that makes doing so safe
   second process on the same database.
 - **Demo.** A simulated operator does what the work list says: it clears finished plates after
   a while (at once when you confirm them in the app) and starts the planned print on each free
-  printer. The demo database has a catalogue, two orders in production and a quote, and new
-  orders arrive when the queue runs dry.
+  printer, and ships finished orders. The demo database has a catalogue, two orders in
+  production and a quote, and new orders arrive when the queue runs dry.
 
 ### Changed
 

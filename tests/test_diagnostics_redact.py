@@ -57,7 +57,7 @@ def real_looking_report() -> dict[str, Any]:
             "upgrade_state": {"ota_new_version_number": "01.07.00.00", "status": "IDLE"},
             "wifi_ssid": "HomeNetwork-5G",
             "user_id": "1029384756",
-            "nickname": "navaneeth",
+            "nickname": "alexsample",
         }
     )
     p["ams"]["ams"][0]["tray"][0].update(
@@ -111,7 +111,7 @@ def test_addresses_ids_and_secrets_in_a_report() -> None:
     red = redactor().payload(real_looking_report())
     p = red["print"]
     text = json.dumps(red)
-    for secret in (SERIAL, HOST, "Acme", "bracket", "HomeNetwork", "navaneeth", "1029384756"):
+    for secret in (SERIAL, HOST, "Acme", "bracket", "HomeNetwork", "alexsample", "1029384756"):
         assert secret not in text, secret
     for secret in ("418822013", "98765432", "A1B2C3D4E5F60708", "bucket.example.com", "abcdef0"):
         assert secret not in text, secret
@@ -151,7 +151,7 @@ def test_keep_names_keeps_names_but_nothing_else() -> None:
     assert p["gcode_file"].endswith("Acme Corp bracket v3.gcode.3mf")
     assert p["task_id"] == "418822013"
     text = json.dumps(red)
-    for secret in (SERIAL, HOST, "HomeNetwork", "navaneeth", "bucket.example.com"):
+    for secret in (SERIAL, HOST, "HomeNetwork", "alexsample", "bucket.example.com"):
         assert secret not in text, secret
 
 
@@ -166,7 +166,7 @@ def test_module_names_are_kept_but_other_names_are_not() -> None:
                 ],
             },
             "name": "Workshop printer",
-            "dev_name": "Navaneeth's P1S",
+            "dev_name": "Workshop P1S",
         }
     )
     modules = red["info"]["module"]

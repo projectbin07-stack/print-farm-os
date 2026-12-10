@@ -91,6 +91,8 @@ export function TaskRow({ task, tasks, onClearPlate }: { task: FarmTask; tasks: 
   const blocked = blockedText(task, tasks);
   const isStart = task.kind === 'start_print';
   const action = task.action;
+  // names the row's buttons for screen readers: several rows carry the same button text
+  const subject = task.job ?? task.title;
   return (
     <li className="task" data-kind={task.kind} data-blocked={blocked ? true : undefined}>
       <TaskBadge task={task} />
@@ -148,23 +150,33 @@ export function TaskRow({ task, tasks, onClearPlate }: { task: FarmTask; tasks: 
       </div>
       <div className="task-actions">
         {action?.type === 'bed_clear' && (
-          <Button variant="primary" size="sm" onClick={() => onClearPlate(task)}>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => onClearPlate(task)}
+            aria-label={`Plate cleared on ${task.printer ?? 'this printer'}`}
+          >
             <Icon name="check" size={13} /> Plate cleared
           </Button>
         )}
         {isStart && task.file_id != null && (
-          <a className="btn sm" href={`${API}/files/${task.file_id}/download`} download>
+          <a
+            className="btn sm"
+            href={`${API}/files/${task.file_id}/download`}
+            download
+            aria-label={`Download file for ${subject}`}
+          >
             <Icon name="download" size={13} /> Download file
           </a>
         )}
         {isStart ? (
-          <Link className="btn sm" to={queueHref(task)}>
+          <Link className="btn sm" to={queueHref(task)} aria-label={`Show in queue: ${subject}`}>
             Show in queue
           </Link>
         ) : (
           action?.type === 'open' &&
           isAppHref(action.href) && (
-            <Link className="btn sm" to={action.href}>
+            <Link className="btn sm" to={action.href} aria-label={`${openLabel(action.href)}: ${task.title}`}>
               {openLabel(action.href)}
             </Link>
           )

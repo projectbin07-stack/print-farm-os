@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -110,7 +110,14 @@ def _replace(job: pp.Job, **changes: Any) -> pp.Job:
     return dataclasses.replace(job, **changes)
 
 
-def build_input(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> PlanInput:
+def build_input(
+    s: Session,
+    statuses: Mapping[int, PrinterStatus],
+    now: datetime,
+    copy_cap: Callable[[int], int] | None = None,
+) -> PlanInput:
+    """The planner's view of the farm. ``copy_cap`` (job id -> copies) limits how many copies
+    of a job are planned."""
     fs = settings_svc.get(s)
     notes: list[str] = []
     printers: list[pp.Printer] = []
@@ -160,6 +167,8 @@ def build_input(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime
         copies = job_svc.remaining_copies(job) - printing.get(job.id, 0)
         if copies <= 0:
             continue
+        if copy_cap is not None:
+            copies = min(copies, max(1, copy_cap(job.id)))
         try:
             pj = _planner_job(job, copies, now)
         except (ServiceError, pp.JobError) as exc:
@@ -188,6 +197,24 @@ def build_input(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime
     )
 
 
+def _reasons(s: Session, job_id: int | None, reasons: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The planner's reasons per printer, in this app's words.
+
+    The planner words a model restriction as "sliced for X". When the restriction comes from
+    the job's own list of allowed models, that is what the operator should read.
+    """
+    job = s.get(Job, job_id) if job_id is not None else None
+    if job is None or not job.printer_models:
+        return reasons
+    return {
+        printer: [
+            "limited to" + r[len("sliced for") :] if r.startswith("sliced for") else r
+            for r in items
+        ]
+        for printer, items in reasons.items()
+    }
+
+
 def plan(
     s: Session,
     statuses: Mapping[int, PrinterStatus],
@@ -196,10 +223,16 @@ def plan(
     strategy: str = "fill",
     iterations: int = 300,
     seed: int = 1,
+    copy_cap: Callable[[int], int] | None = None,
 ) -> dict[str, Any]:
+    """Plan the queue on the live farm.
+
+    ``copy_cap`` (job id -> copies) plans at most that many copies of a job; the work list
+    uses it to plan only what can start now (see ``tasks.next_prints``).
+    """
     if strategy not in pp.STRATEGIES:
         raise ServiceError(f"strategy must be one of {', '.join(pp.STRATEGIES)}")
-    inp = build_input(s, statuses, now)
+    inp = build_input(s, statuses, now, copy_cap)
     # The planner works in naive local minutes from the start.
     start = now.astimezone().replace(tzinfo=None, second=0, microsecond=0)
     schedule = pp.plan(inp.fleet, inp.jobs, start, strategy=strategy, initial=inp.initial)
@@ -248,7 +281,7 @@ def plan(
             {
                 "job_id": inp.job_ids.get(u.job.name),
                 "job": u.job.name.split(" ", 1)[1],
-                "reasons": u.reasons,
+                "reasons": _reasons(s, inp.job_ids.get(u.job.name), u.reasons),
             }
             for u in schedule.unscheduled
         ],

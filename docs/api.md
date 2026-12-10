@@ -68,6 +68,7 @@ printer states, the bed states and a fast plan of the queue, so it is always cur
 | `attention` | A printer needs someone: it is offline, refused the access code, presented a different certificate, or its print failed or paused with an error | open the printer |
 | `clear_plate` | A finished print is still on the bed | `{"type": "bed_clear", "printer_id": N}`: call `POST /printers/N/bed-clear` |
 | `start_print` | The plan's next print for a free printer, with the spools to load (`load`: each spool, whether it is loaded, and stock spools that would do) | open the queue |
+| `ship_order` | Every plate of an order is done: pack and ship it (a warning once it is overdue) | open the order |
 | `maintenance` | A maintenance task is due | open maintenance |
 | `unscheduled` | A queued job that no printer can take, with the reasons | open the queue |
 

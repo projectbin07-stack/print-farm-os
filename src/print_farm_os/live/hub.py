@@ -231,8 +231,14 @@ class LiveHub:
         stop_requested = stop_at is not None and time.monotonic() - stop_at < STOP_WINDOW_S
         try:
             with self.db.session() as s:
+                printer = s.get(Printer, after.printer_id)
+                bed_before = printer.bed_clear if printer is not None else None
                 record_transition(s, before, after, self._clock(), stop_requested=stop_requested)
+                bed_changed = printer is not None and printer.bed_clear != bed_before
             self._recorded[after.printer_id] = after
+            if bed_changed:
+                # A print started (or a finished one was first seen): the bed is occupied.
+                self.printer_changed(after.printer_id)
             if stop_requested and after.activity.value in ("failed", "idle", "finished"):
                 self._stop_sent.pop(after.printer_id, None)
         except Exception:
