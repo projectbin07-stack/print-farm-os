@@ -288,7 +288,7 @@ def test_order_follows_its_jobs(s: Session) -> None:
     j.copies_done = 0
     orders.refresh_status(s, o)
     assert o.status == "shipped"  # never moved backwards
-    assert orders.to_dict(o)["customer_name"] == "Acme"
+    assert orders.to_dict(s, o)["customer_name"] == "Acme"
     with pytest.raises(Conflict):
         orders.create(s, orders.OrderInput(reference="SO-1"))
 
@@ -373,9 +373,62 @@ def test_settings_validation(s: Session) -> None:
         settings_svc.update(s, {"colour": 1})
     with pytest.raises(ServiceError, match="operator_hours"):
         settings_svc.update(s, {"operator_hours": "weekdays"})
-    with pytest.raises(ServiceError, match="negative"):
+    with pytest.raises(ServiceError, match="printer_watts must be between"):
         settings_svc.update(s, {"printer_watts": -5})
     assert s.scalar(select(PrintRun)) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"margin_pct": 96}, "margin_pct must be between 0 and 95"),
+        ({"tax_pct": "18"}, "tax_pct must be a number"),
+        ({"failure_allowance_pct": True}, "failure_allowance_pct must be a number"),
+        ({"quote_valid_days": 0}, "quote_valid_days must be between 1 and 365"),
+        ({"quote_valid_days": 7.5}, "whole number"),
+        ({"webhook_format": "teams"}, "webhook_format must be one of"),
+        ({"notify_min_level": "debug"}, "notify_min_level must be one of"),
+        ({"notify_kinds": "print.finished"}, "notify_kinds must be a list"),
+        ({"notify_kinds": ["Print Finished!"]}, "is not an event kind"),
+        ({"webhook_url": "ftp://x"}, "must start with http"),
+        ({"business_name": "x" * 200}, "longer than 128"),
+        ({"currency": "  "}, "currency cannot be empty"),
+    ],
+)
+def test_settings_reject_bad_values(s: Session, change: dict[str, object], message: str) -> None:
+    with pytest.raises(ServiceError, match=message):
+        settings_svc.update(s, change)
+    assert settings_svc.get(s) == settings_svc.FarmSettings()  # nothing was saved
+
+
+def test_new_settings_round_trip_and_ignore_unknown_stored_keys(s: Session) -> None:
+    from print_farm_os.db.models import Setting
+
+    settings_svc.update(
+        s,
+        {
+            "webhook_format": "discord",
+            "notify_min_level": "error",
+            "notify_kinds": ["print.finished", "order.status"],
+            "margin_pct": 55,
+            "tax_pct": 18,
+            "tax_label": "GST",
+            "business_name": "Example Prints",
+            "quote_valid_days": 30,
+        },
+    )
+    s.flush()
+    fs = settings_svc.get(s)
+    assert (fs.webhook_format, fs.notify_kinds, fs.tax_label) == (
+        "discord",
+        ["print.finished", "order.status"],
+        "GST",
+    )
+    # A row written by a newer version (extra key) still loads.
+    row = s.scalars(select(Setting)).one()
+    row.value = {**row.value, "from_the_future": 1}
+    s.flush()
+    assert settings_svc.get(s).margin_pct == 55
 
 
 def test_events_always_carry_a_timestamp(s: Session) -> None:

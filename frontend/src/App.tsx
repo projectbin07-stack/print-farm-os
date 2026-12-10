@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Icon } from './components/Icon';
+import { openTaskCount, worstTone } from './lib/tasks';
+import { useTasks } from './lib/useTasks';
 import { liveStore, useLive } from './live/store';
 import { AnalyticsPage } from './pages/Analytics';
 import { DashboardPage } from './pages/Dashboard';
@@ -14,9 +16,11 @@ import { PrinterDetailPage } from './pages/PrinterDetail';
 import { PrintersPage } from './pages/Printers';
 import { QueuePage } from './pages/Queue';
 import { SettingsPage } from './pages/Settings';
+import { TasksPage } from './pages/Tasks';
 
 const NAV: { to: string; label: string; icon: string }[] = [
   { to: '/', label: 'Dashboard', icon: 'dashboard' },
+  { to: '/tasks', label: 'To do', icon: 'todo' },
   { to: '/printers', label: 'Printers', icon: 'printer' },
   { to: '/queue', label: 'Queue', icon: 'queue' },
   { to: '/plan', label: 'Plan', icon: 'plan' },
@@ -62,6 +66,19 @@ function Bell() {
   );
 }
 
+/** How many tasks are waiting for an operator, on the To do navigation entry. */
+function TaskCount() {
+  const { board } = useTasks();
+  const tasks = board?.tasks ?? [];
+  const n = openTaskCount(tasks);
+  if (n === 0) return null;
+  return (
+    <span className="nav-count" data-tone={worstTone(tasks)} aria-label={`${n} open ${n === 1 ? 'task' : 'tasks'}`}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
 function SimBanner() {
   const { statuses } = useLive();
   const any = Object.values(statuses).some((s) => s.simulated);
@@ -99,6 +116,7 @@ export function App() {
           <NavLink key={n.to} to={n.to} end={n.to === '/'} className="nav-link" title={n.label}>
             <Icon name={n.icon} />
             <span className="nav-label">{n.label}</span>
+            {n.to === '/tasks' && <TaskCount />}
           </NavLink>
         ))}
         <div className="nav-sep" />
@@ -118,6 +136,7 @@ export function App() {
       <main className="main" id="main">
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/tasks" element={<TasksPage />} />
           <Route path="/printers" element={<PrintersPage />} />
           <Route path="/printers/:id" element={<PrinterDetailPage />} />
           <Route path="/queue" element={<QueuePage />} />

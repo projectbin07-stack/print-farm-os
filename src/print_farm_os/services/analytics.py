@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db.models import Job, Printer, PrintRun
+from . import costing
 from . import settings as settings_svc
 
 
@@ -36,17 +37,19 @@ def _runs(s: Session, lo: datetime, hi: datetime) -> list[PrintRun]:
     return list(s.scalars(q))
 
 
-def run_cost(run: PrintRun, hours: float, settings: settings_svc.FarmSettings) -> dict[str, float]:
-    grams = run.filament_g or 0.0
-    material = grams / 1000.0 * settings.default_cost_per_kg
-    electricity = hours * settings.printer_watts / 1000.0 * settings.electricity_per_kwh
-    machine = hours * settings.machine_cost_per_hour
-    return {
-        "material": round(material, 2),
-        "electricity": round(electricity, 2),
-        "machine": round(machine, 2),
-        "total": round(material + electricity + machine, 2),
-    }
+def run_cost(
+    run: PrintRun,
+    hours: float,
+    settings: settings_svc.FarmSettings,
+    prices: costing.MaterialPrices | None = None,
+) -> dict[str, float]:
+    """Material at the farm's spool prices (the default per kg without ``prices``), plus
+    electricity and machine time."""
+    prices = prices or costing.MaterialPrices({}, float(settings.default_cost_per_kg))
+    material = run_material(run)
+    return costing.run_cost(
+        run.filament_g, None if material == "unknown" else material, hours, settings, prices
+    )
 
 
 def run_material(r: PrintRun) -> str:
@@ -67,6 +70,7 @@ def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str
     now = now or datetime.now(timezone.utc)
     lo = now - timedelta(days=days)
     fs = settings_svc.get(s)
+    prices = costing.material_prices(s, fs)
     printers = list(s.scalars(select(Printer).order_by(Printer.name)))
     runs = _runs(s, lo, now)
 
@@ -116,7 +120,7 @@ def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str
             d["filament_g"] += grams
             if grams:
                 material_g[run_material(r)] += grams
-            c = run_cost(r, (end - r.started_at).total_seconds() / 3600.0, fs)
+            c = run_cost(r, (end - r.started_at).total_seconds() / 3600.0, fs, prices)
             for k in cost:
                 cost[k] += c[k]
         # hours per day, split across midnight
@@ -193,6 +197,7 @@ def summary(s: Session, days: int = 30, now: datetime | None = None) -> dict[str
 def runs_csv(s: Session, days: int = 30, now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     fs = settings_svc.get(s)
+    prices = costing.material_prices(s, fs)
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(
@@ -229,7 +234,7 @@ def runs_csv(s: Session, days: int = 30, now: datetime | None = None) -> str:
                 "" if r.filament_g is None else f"{r.filament_g:.1f}",
                 r.source,
                 "yes" if r.simulated else "no",
-                f"{run_cost(r, hours, fs)['total']:.2f}" if r.ended_at else "",
+                f"{run_cost(r, hours, fs, prices)['total']:.2f}" if r.ended_at else "",
             ]
         )
     return buf.getvalue()

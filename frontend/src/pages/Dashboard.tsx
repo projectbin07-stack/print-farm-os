@@ -2,15 +2,63 @@ import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { Analytics, EventsPage, FarmEvent, Job } from '../api/types';
 import { Empty } from '../components/Empty';
+import { useClearPlate } from '../components/BedControl';
 import { EventList } from '../components/EventList';
 import { Icon } from '../components/Icon';
 import { Na } from '../components/Na';
 import { PrinterCard } from '../components/PrinterCard';
 import { Skeleton, SkeletonCards } from '../components/Skeleton';
+import { TaskLine } from '../components/TaskList';
 import { useLive } from '../live/store';
 import { useApi } from '../lib/useApi';
 import { printerNameMap, usePrinters } from '../lib/usePrinters';
-import { isIdle, isPrinting, needsAttention } from '../lib/status';
+import { isPrinting, isReady, printerNeedsAttention } from '../lib/status';
+import { useTasks } from '../lib/useTasks';
+
+const TODO_SHOWN = 4;
+
+/** The first few tasks from the To do list; the full list and its details are one click away. */
+function TodoPanel({ reloadPrinters }: { reloadPrinters: () => Promise<void> }) {
+  const { board, error } = useTasks();
+  const clearPlate = useClearPlate(reloadPrinters);
+  const tasks = board?.tasks ?? [];
+  const more = tasks.length - TODO_SHOWN;
+  return (
+    <aside className="card" aria-label="To do">
+      <div className="card-head">
+        <h3>To do</h3>
+        <Link to="/tasks" className="small">
+          {more > 0 ? `All ${tasks.length} tasks` : 'All tasks'}
+        </Link>
+      </div>
+      <div className="card-body flush">
+        {board === undefined ? (
+          error ? (
+            <div className="notice" data-tone="bad" style={{ margin: 12 }}>
+              Could not load the task list: {error}
+            </div>
+          ) : (
+            <div className="stack" style={{ padding: 16 }} aria-busy="true" aria-label="Loading tasks">
+              {Array.from({ length: 3 }, (_, i) => (
+                <Skeleton key={i} height={34} />
+              ))}
+            </div>
+          )
+        ) : tasks.length === 0 ? (
+          <Empty compact title="Nothing to do">
+            Every printer is busy or the queue is empty.
+          </Empty>
+        ) : (
+          <ul className="task-lines">
+            {tasks.slice(0, TODO_SHOWN).map((t) => (
+              <TaskLine key={t.id} task={t} tasks={tasks} onClearPlate={clearPlate} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+}
 
 function Kpi({ label, value, sub, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: string }) {
   return (
@@ -59,8 +107,8 @@ export function DashboardPage() {
     const list = printers ?? [];
     return {
       printing: list.filter((p) => isPrinting(p.status)).length,
-      idle: list.filter((p) => isIdle(p.status)).length,
-      attention: list.filter((p) => needsAttention(p.status)).length,
+      idle: list.filter((p) => isReady(p)).length,
+      attention: list.filter((p) => printerNeedsAttention(p)).length,
     };
   }, [printers]);
 
@@ -76,7 +124,12 @@ export function DashboardPage() {
       <h1 className="sr-only">Dashboard</h1>
       <section className="kpis" aria-label="Farm summary">
         <Kpi label="Printing" tone="info" value={loading ? <Skeleton width={30} height={22} /> : counts.printing} />
-        <Kpi label="Idle" tone="neutral" value={loading ? <Skeleton width={30} height={22} /> : counts.idle} />
+        <Kpi
+          label="Idle"
+          tone="neutral"
+          value={loading ? <Skeleton width={30} height={22} /> : counts.idle}
+          sub="online with a clear bed"
+        />
         <Kpi
           label="Needs attention"
           tone={counts.attention > 0 ? 'warn' : 'neutral'}
@@ -122,6 +175,8 @@ export function DashboardPage() {
           )}
         </section>
 
+        <div className="stack">
+        <TodoPanel reloadPrinters={reload} />
         <aside className="card" aria-label="Recent events">
           <div className="card-head">
             <h3>Recent events</h3>
@@ -129,7 +184,7 @@ export function DashboardPage() {
               All events
             </Link>
           </div>
-          <div className="card-body flush" style={{ maxHeight: 640, overflowY: 'auto' }}>
+          <div className="card-body flush" style={{ maxHeight: 480, overflowY: 'auto' }}>
             {recent.data === undefined && !recent.error ? (
               <div className="stack" style={{ padding: 16 }}>
                 {Array.from({ length: 6 }, (_, i) => (
@@ -143,6 +198,7 @@ export function DashboardPage() {
             )}
           </div>
         </aside>
+        </div>
       </div>
     </div>
   );

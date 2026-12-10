@@ -29,6 +29,15 @@ const PATHS: Record<string, string> = {
   wifi: 'M2 6a9 9 0 0 1 12 0M4 8.5a6 6 0 0 1 8 0M6 11a3 3 0 0 1 4 0M8 13.5v.5',
   chevron: 'M6 4l4 4-4 4',
   external: 'M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11 9.5v4H2.5V5h4',
+  // a checklist: the operator's to-do list
+  todo: 'M2 4l1.5 1.5L6 3M2 10.5 3.5 12 6 9.5M8.5 4.5h5.5M8.5 11h5.5',
+  // a part standing on a build plate
+  plate: 'M1.5 11.5h13v2.5h-13zM5 11.5V6.5h6v5',
+  // a solid: stands in for a file with no plate preview
+  cube: 'M8 1.8l5.5 2.8v6.8L8 14.2l-5.5-2.8V4.6zM2.5 4.6 8 7.4l5.5-2.8M8 7.4v6.8',
+  undo: 'M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a3.5 3.5 0 0 1 0 7H7',
+  clock: 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM8 4.5V8l2.5 1.5',
+  refresh: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3',
 };
 
 export function Icon({ name, size = 16, title }: { name: keyof typeof PATHS | string; size?: number; title?: string }) {

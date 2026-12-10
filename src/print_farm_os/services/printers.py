@@ -138,6 +138,20 @@ def delete(s: Session, secrets: SecretStore, printer_id: int) -> None:
     s.delete(p)
 
 
+def set_bed_clear(s: Session, printer_id: int, clear: bool) -> Printer:
+    """Record that an operator removed the plate (or, to undo, that one is on the bed)."""
+    p = get(s, printer_id)
+    if p.bed_clear != clear:
+        p.bed_clear = clear
+        events.record(
+            s,
+            "printer.bed_cleared" if clear else "printer.bed_occupied",
+            f"Plate cleared on {p.name}" if clear else f"Plate marked as on the bed of {p.name}",
+            printer_id=p.id,
+        )
+    return p
+
+
 def print_hours(s: Session, printer_id: int, now: datetime | None = None) -> float:
     """Hours of printing recorded (finished runs plus the running one) plus the base hours."""
     p = get(s, printer_id)
@@ -167,5 +181,6 @@ def to_dict(p: Printer) -> dict[str, Any]:
         "enabled": p.enabled,
         "base_print_hours": p.base_print_hours,
         "notes": p.notes,
+        "bed_clear": p.bed_clear,
         "created_at": p.created_at.isoformat(),
     }

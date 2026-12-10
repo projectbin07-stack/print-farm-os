@@ -34,6 +34,10 @@ class CommandBody(_Body):
     command: Literal["pause", "resume", "stop"]
 
 
+class BedClearBody(_Body):
+    clear: bool = True
+
+
 class JobBody(_Body):
     name: str = Field(min_length=1, max_length=128)
     file_id: int | None = None
@@ -46,6 +50,7 @@ class JobBody(_Body):
     materials: list[str] = []
     printer_models: list[str] = []
     notes: str = ""
+    parts_per_plate: int = Field(default=1, ge=1, description="sellable parts one plate yields")
 
 
 class SpoolBody(_Body):
@@ -67,17 +72,50 @@ class AssignBody(_Body):
     slot: int | None = None
 
 
+class ProductBody(_Body):
+    name: str = Field(min_length=1, max_length=128)
+    sku: str | None = Field(default=None, max_length=48)
+    description: str = ""
+    file_id: int | None = None
+    parts_per_plate: int = Field(default=1, ge=1, description="sellable parts one plate yields")
+    print_time_min: float | None = Field(default=None, description="per plate; overrides the file")
+    filament_g: float | None = Field(default=None, description="per plate; overrides the file")
+    materials: list[str] = []
+    printer_models: list[str] = []
+    unit_price: float | None = Field(default=None, ge=0, description="net price of one part")
+    active: bool = True
+    notes: str = ""
+
+
+class OrderLineBody(_Body):
+    id: int | None = Field(default=None, description="send it back to keep an existing line")
+    product_id: int | None = None
+    description: str = Field(default="", max_length=255)
+    quantity: int = Field(default=1, ge=1)
+    unit_price: float | None = Field(default=None, ge=0)
+
+
 class OrderBody(_Body):
     reference: str = Field(min_length=1, max_length=64)
     customer_name: str = ""
     customer_email: str = ""
     due_at: datetime | None = None
-    price: float | None = None
+    price: float | None = Field(
+        default=None, description="agreed net total; omit to use the sum of the lines"
+    )
     notes: str = ""
+    status: Literal["quote", "open"] | None = Field(
+        default=None, description="read when the order is created; default open"
+    )
+    tax_pct: float | None = Field(default=None, ge=0, le=100)
+    valid_until: datetime | None = None
+    lines: list[OrderLineBody] | None = Field(
+        default=None, description="omit to leave the lines alone; a list replaces them"
+    )
 
 
 class OrderStatusBody(_Body):
-    status: Literal["open", "in_production", "ready", "shipped", "cancelled"]
+    status: Literal["quote", "open", "in_production", "ready", "shipped", "cancelled"]
 
 
 class TaskBody(_Body):

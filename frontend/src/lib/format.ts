@@ -143,6 +143,22 @@ export function localInputToIso(value: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/**
+ * A name made safe as part of a download's file name on Windows and elsewhere: characters a
+ * file system rejects become "-", and an empty result falls back to `fallback`.
+ */
+export function safeFilename(name: string, fallback = 'printer'): string {
+  const cleaned = name
+    .normalize('NFKC')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\- ]+|[.\- ]+$/g, '')
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
 /** Parse an optional number input; empty -> null. */
 export function parseOptionalNumber(value: string): number | null {
   const t = value.trim();

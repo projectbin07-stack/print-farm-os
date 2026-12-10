@@ -12,8 +12,16 @@ export interface LiveState {
   events: FarmEvent[];
   /** Increments on every event, so views can refetch when something happened. */
   eventSeq: number;
-  /** Increments when the printer set may have changed (removed, added, renamed). */
+  /**
+   * Increments when printer rows may have changed (added, removed, renamed, bed state), so
+   * views refetch /printers.
+   */
   printersSeq: number;
+  /**
+   * Increments when a printer's activity or link changes: the work waiting for an operator
+   * may have changed. Temperature and progress updates do not count.
+   */
+  activitySeq: number;
   /** Unacknowledged event count; null until fetched from REST. */
   unacknowledged: number | null;
 }
@@ -27,6 +35,7 @@ export const initialLiveState: LiveState = {
   events: [],
   eventSeq: 0,
   printersSeq: 0,
+  activitySeq: 0,
   unacknowledged: null,
 };
 
@@ -52,6 +61,11 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
   }
 }
 
+/** Did what the printer is doing, or its connection, change? */
+function moved(before: PrinterStatus | undefined, after: PrinterStatus): boolean {
+  return !before || before.activity !== after.activity || before.link !== after.link;
+}
+
 function applyMessage(state: LiveState, msg: LiveMessage): LiveState {
   switch (msg.type) {
     case 'snapshot': {
@@ -59,19 +73,22 @@ function applyMessage(state: LiveState, msg: LiveMessage): LiveState {
       for (const s of msg.statuses) statuses[s.printer_id] = s;
       const changedSet =
         Object.keys(statuses).sort().join(',') !== Object.keys(state.statuses).sort().join(',');
+      const anyMoved = changedSet || msg.statuses.some((s) => moved(state.statuses[s.printer_id], s));
       return {
         ...state,
         synced: true,
         statuses,
         printersSeq: changedSet ? state.printersSeq + 1 : state.printersSeq,
+        activitySeq: anyMoved ? state.activitySeq + 1 : state.activitySeq,
       };
     }
     case 'status': {
-      const isNew = !(msg.status.printer_id in state.statuses);
+      const before = state.statuses[msg.status.printer_id];
       return {
         ...state,
         statuses: { ...state.statuses, [msg.status.printer_id]: msg.status },
-        printersSeq: isNew ? state.printersSeq + 1 : state.printersSeq,
+        printersSeq: before ? state.printersSeq : state.printersSeq + 1,
+        activitySeq: moved(before, msg.status) ? state.activitySeq + 1 : state.activitySeq,
       };
     }
     case 'printer.removed': {
@@ -82,6 +99,8 @@ function applyMessage(state: LiveState, msg: LiveMessage): LiveState {
       delete statuses[msg.printer_id];
       return { ...state, statuses, printersSeq: state.printersSeq + 1 };
     }
+    case 'printer.changed':
+      return { ...state, printersSeq: state.printersSeq + 1 };
     case 'event': {
       if (state.events.some((e) => e.id === msg.event.id)) return state;
       const events = [{ ...msg.event, acknowledged: false }, ...state.events].slice(0, MAX_EVENTS);
@@ -123,6 +142,7 @@ export function parseMessage(raw: string): LiveMessage | null {
     case 'event':
       return d.event && typeof d.event.id === 'number' ? (d as LiveMessage) : null;
     case 'printer.removed':
+    case 'printer.changed':
       return typeof d.printer_id === 'number' ? (d as LiveMessage) : null;
     default:
       return null;

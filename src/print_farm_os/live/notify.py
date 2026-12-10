@@ -1,4 +1,9 @@
-"""Webhook notifications: warning and error events are POSTed as JSON to the configured URL.
+"""Webhook notifications: selected events are POSTed to one URL, in one of four formats.
+
+- ``json``: the event as a JSON object (for your own scripts and automation tools);
+- ``discord``: a Discord webhook message with one embed;
+- ``slack``: a Slack incoming-webhook message (also accepted by Mattermost and others);
+- ``ntfy``: a plain-text ntfy.sh publish, with title, priority and tags in headers.
 
 Delivery happens on a worker thread with a short timeout and a bounded queue, so a slow or
 unreachable endpoint never delays the live loop. Failures are logged, not retried forever.
@@ -13,17 +18,115 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from .. import __version__
 
 log = logging.getLogger(__name__)
-LEVELS = ("warning", "error")
+LEVEL_RANK = {"info": 0, "warning": 1, "error": 2}
+_TITLES = {"error": "Error", "warning": "Warning", "info": "Update"}
+_DISCORD_COLOURS = {"error": 0xD64545, "warning": 0xD99A1F, "info": 0x3B82F6}
+_NTFY_PRIORITY = {"error": "4", "warning": "3", "info": "2"}
+_NTFY_TAGS = {"error": "rotating_light", "warning": "warning", "info": "printer"}
+
+
+@dataclass(frozen=True)
+class NotifyConfig:
+    url: str = ""
+    format: str = "json"
+    min_level: str = "warning"
+    # Event kinds (prefixes) that are sent even when they are below ``min_level``.
+    kinds: tuple[str, ...] = ()
+
+
+def wanted(cfg: NotifyConfig, event: dict[str, Any]) -> bool:
+    """Whether ``event`` should be delivered under ``cfg``."""
+    level = LEVEL_RANK.get(str(event.get("level")), 0)
+    if level >= LEVEL_RANK.get(cfg.min_level, 1):
+        return True
+    kind = str(event.get("kind") or "")
+    return any(kind.startswith(prefix) for prefix in cfg.kinds if prefix)
+
+
+def _text(event: dict[str, Any]) -> str:
+    message = str(event.get("message") or "")
+    # A message from the simulator must never read like one from a real printer.
+    return f"{message} (simulated)" if event.get("simulated") else message
+
+
+def render(fmt: str, event: dict[str, Any]) -> tuple[bytes, dict[str, str]]:
+    """The request body and headers for one event in the given format."""
+    level = str(event.get("level") or "info")
+    kind = str(event.get("kind") or "event")
+    title = f"{_TITLES.get(level, 'Update')} · {kind}"
+    source = f"Print Farm OS {__version__}"
+    if fmt == "discord":
+        embed: dict[str, Any] = {
+            "title": title,
+            "description": _text(event)[:4000],
+            "color": _DISCORD_COLOURS.get(level, _DISCORD_COLOURS["info"]),
+            "footer": {"text": source},
+        }
+        if event.get("ts"):
+            embed["timestamp"] = event["ts"]
+        body: Any = {"username": "Print Farm OS", "embeds": [embed]}
+        return json.dumps(body).encode(), {"Content-Type": "application/json"}
+    if fmt == "slack":
+        body = {"text": f"*{title}*\n{_text(event)}"}
+        return json.dumps(body).encode(), {"Content-Type": "application/json"}
+    if fmt == "ntfy":
+        headers = {
+            "Content-Type": "text/plain; charset=utf-8",
+            # Header values must be Latin-1; the kind is ASCII, the message goes in the body.
+            "Title": f"Print Farm OS: {kind}",
+            "Priority": _NTFY_PRIORITY.get(level, "3"),
+            "Tags": _NTFY_TAGS.get(level, "printer"),
+        }
+        return _text(event).encode(), headers
+    return json.dumps({"source": f"print-farm-os {__version__}", **event}).encode(), {
+        "Content-Type": "application/json"
+    }
+
+
+def deliver(cfg: NotifyConfig, event: dict[str, Any], timeout: float = 5.0) -> int:
+    """POST one event now. Returns the HTTP status; raises ``OSError`` or ``ValueError``."""
+    body, headers = render(cfg.format, event)
+    req = urllib.request.Request(
+        cfg.url,
+        data=body,
+        method="POST",
+        headers={**headers, "User-Agent": f"print-farm-os/{__version__}"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        resp.read()
+        return int(resp.status)
+
+
+def send_test(cfg: NotifyConfig, timeout: float = 5.0) -> dict[str, Any]:
+    """Deliver one clearly-marked test message and report how it went."""
+    event = {
+        "id": None,
+        "ts": None,
+        "level": "info",
+        "kind": "notification.test",
+        "printer_id": None,
+        "message": "Test notification from Print Farm OS. Notifications are set up correctly.",
+        "simulated": False,
+    }
+    try:
+        status = deliver(cfg, event, timeout)
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "status": exc.code, "error": f"HTTP {exc.code} {exc.reason}"}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", None) or exc
+        return {"ok": False, "status": None, "error": str(reason)}
+    return {"ok": True, "status": status, "error": None}
 
 
 class WebhookNotifier:
-    def __init__(self, url_provider: Callable[[], str], timeout: float = 5.0) -> None:
-        self._url = url_provider
+    def __init__(self, config: Callable[[], NotifyConfig], timeout: float = 5.0) -> None:
+        self._config = config
         self._timeout = timeout
         self._queue: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=200)
         self._thread = threading.Thread(target=self._run, name="webhook", daemon=True)
@@ -32,7 +135,8 @@ class WebhookNotifier:
         self.failed = 0
 
     def notify(self, event: dict[str, Any]) -> None:
-        if event.get("level") not in LEVELS:
+        cfg = self._config()
+        if not cfg.url or not wanted(cfg, event):
             return
         try:
             self._queue.put_nowait(event)
@@ -45,23 +149,12 @@ class WebhookNotifier:
 
     def _run(self) -> None:
         while (event := self._queue.get()) is not None:
-            url = self._url()
-            if not url:
+            cfg = self._config()
+            if not cfg.url:
                 continue
-            body = json.dumps({"source": f"print-farm-os {__version__}", **event}).encode()
-            req = urllib.request.Request(
-                url,
-                data=body,
-                method="POST",
-                headers={
-                    "Content-Type": "application/json",
-                    "User-Agent": f"print-farm-os/{__version__}",
-                },
-            )
             try:
-                with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                    resp.read()
+                deliver(cfg, event, self._timeout)
                 self.sent += 1
             except (urllib.error.URLError, OSError, ValueError) as exc:
                 self.failed += 1
-                log.warning("webhook delivery to %s failed: %s", url.split("?")[0], exc)
+                log.warning("webhook delivery to %s failed: %s", cfg.url.split("?")[0], exc)

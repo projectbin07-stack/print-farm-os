@@ -83,6 +83,11 @@ export interface Printer {
   status: PrinterStatus | null;
   signing_required: boolean;
   print_hours: number;
+  /**
+   * False from the moment a print starts until an operator confirms the plate was removed.
+   * A printer keeps reporting "finished" until its next print: it cannot tell the bed is clear.
+   */
+  bed_clear: boolean;
 }
 
 export interface PrinterBody {
@@ -183,6 +188,12 @@ export interface Job {
   printer_models: string[];
   notes: string;
   created_at: string;
+  /** True when the job's file carries a plate preview (GET /files/{file_id}/thumbnail). */
+  has_thumbnail: boolean;
+  /** The order line this job produces parts for, when it was released from an order. */
+  order_line_id?: number | null;
+  /** Sellable parts each copy (plate) yields. */
+  parts_per_plate?: number;
 }
 
 export interface JobBody {
@@ -211,6 +222,8 @@ export interface PrintFile {
   uploaded_at: string;
   analysis_error: string | null;
   tool: string | null;
+  /** True when a plate preview image was found in the file (GET /files/{id}/thumbnail). */
+  thumbnail: boolean;
   // sliced files
   layers?: number | null;
   materials?: string[];
@@ -451,6 +464,100 @@ export interface FarmSettings {
   plate_change_min: number;
   material_change_min: number;
   webhook_url: string;
+  // notifications
+  webhook_format: WebhookFormat;
+  notify_min_level: NotifyLevel;
+  /** Event kinds (prefix match) sent even when below the minimum level. */
+  notify_kinds: string[];
+  // costing and tax (used by products, orders and quotes)
+  failure_allowance_pct: number;
+  margin_pct: number;
+  tax_pct: number;
+  tax_label: string;
+  // business identity shown on quotes
+  business_name: string;
+  business_details: string;
+  quote_valid_days: number;
+  quote_footer: string;
+}
+
+export type WebhookFormat = 'json' | 'discord' | 'slack' | 'ntfy';
+export type NotifyLevel = 'info' | 'warning' | 'error';
+
+/** POST /notifications/test */
+export interface NotificationTestResult {
+  ok: boolean;
+  /** HTTP status the webhook answered with; null when it could not be reached. */
+  status: number | null;
+  error: string | null;
+  format?: string;
+}
+
+export interface BackupInfo {
+  name: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+/** GET /backups: snapshots written automatically before a schema migration. */
+export interface BackupList {
+  dir: string;
+  automatic: BackupInfo[];
+}
+
+export type TaskKind = 'attention' | 'clear_plate' | 'start_print' | 'maintenance' | 'unscheduled';
+export type TaskSeverity = 'error' | 'warning' | 'action' | 'info';
+
+export interface TaskSpoolSuggestion {
+  spool_id: number;
+  label: string;
+  remaining_g: number | null;
+  /** Where the spool is: its storage location, or the printer and slot holding it. May be empty. */
+  location: string | null;
+}
+
+/** One spool a plate needs, whether the printer has it loaded, and matching inventory spools. */
+export interface TaskLoad {
+  spool: string;
+  loaded: boolean;
+  suggestions: TaskSpoolSuggestion[];
+}
+
+export type TaskAction = { type: 'bed_clear'; printer_id: number } | { type: 'open'; href: string };
+
+/** One entry of the operator's work list (GET /tasks). The list arrives sorted, most urgent first. */
+export interface FarmTask {
+  id: string;
+  /** A TaskKind; typed as string so kinds a newer server adds still render. */
+  kind: TaskKind | (string & {});
+  severity: TaskSeverity | (string & {});
+  printer_id: number | null;
+  printer: string | null;
+  title: string;
+  detail: string;
+  since: string | null;
+  job_id: number | null;
+  job: string | null;
+  file_id: number | null;
+  has_thumbnail: boolean;
+  copy: number | null;
+  copies: number | null;
+  start: string | null;
+  end: string | null;
+  /** Spools the plate needs, as MATERIAL:#RRGGBB. */
+  spools: string[];
+  load: TaskLoad[];
+  /** Id of a task that must be done first, or null. */
+  blocked_by: string | null;
+  action: TaskAction | null;
+}
+
+export interface TaskBoard {
+  generated_at: string;
+  tasks: FarmTask[];
+  /** Task count per kind. */
+  summary: Record<string, number>;
+  notes: string[];
 }
 
 /** Messages on /api/v1/ws. */
@@ -458,4 +565,6 @@ export type LiveMessage =
   | { type: 'snapshot'; statuses: PrinterStatus[] }
   | { type: 'status'; status: PrinterStatus }
   | { type: 'event'; event: FarmEvent }
-  | { type: 'printer.removed'; printer_id: number };
+  | { type: 'printer.removed'; printer_id: number }
+  /** A printer row changed (bed state included): refetch /printers and /tasks. */
+  | { type: 'printer.changed'; printer_id: number };

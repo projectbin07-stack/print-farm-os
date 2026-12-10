@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError, errorMessage } from '../api/client';
 import type { Fact, MaintenanceTask, Printer, Run } from '../api/types';
+import { BedControl } from '../components/BedControl';
 import { Button } from '../components/Button';
 import { useConfirm } from '../components/Dialog';
 import { Empty } from '../components/Empty';
@@ -13,7 +14,8 @@ import { ProgressBar } from '../components/ProgressBar';
 import { Skeleton, SkeletonRows } from '../components/Skeleton';
 import { Table } from '../components/Table';
 import { useToast } from '../components/Toast';
-import { formatDateTime, formatDuration, formatGrams, formatRelative } from '../lib/format';
+import { saveJson } from '../lib/download';
+import { formatDateTime, formatDuration, formatGrams, formatRelative, safeFilename } from '../lib/format';
 import { labelOf, MAINTENANCE_LABELS, printerState, RUN_LABELS } from '../lib/status';
 import { useApi } from '../lib/useApi';
 import { useLive } from '../live/store';
@@ -26,6 +28,16 @@ const FACT_LABELS: Record<string, string> = {
   camera_port: 'Camera port',
   chamber_temperature: 'Chamber temperature in report',
 };
+
+/** Why the diagnostics file could not be made, in words an operator can act on. */
+function diagnosticsProblem(e: unknown): string {
+  if (e instanceof ApiError && e.status === 404) {
+    return /^(404 )?not found$/i.test(e.message)
+      ? 'This server has no diagnostics endpoint. Update Print Farm OS to download diagnostics.'
+      : `Diagnostics are not available: ${e.message}`;
+  }
+  return `Could not build the diagnostics file: ${errorMessage(e)}`;
+}
 
 function FactRow({ name, fact }: { name: string; fact: Fact | null }) {
   return (
@@ -64,13 +76,21 @@ export function PrinterDetailPage() {
   const confirm = useConfirm();
   const toast = useToast();
   const [editOpen, setEditOpen] = useState(false);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
 
   const { reload: reloadRuns } = runs;
   useEffect(() => {
     if (live.eventSeq > 0) void reloadRuns();
   }, [live.eventSeq, reloadRuns]);
+  // The printer row changed (its bed state, a rename): the stream says so, the row is refetched.
+  const { reload: reloadPrinter } = q;
+  useEffect(() => {
+    if (live.printersSeq > 0) void reloadPrinter();
+  }, [live.printersSeq, reloadPrinter]);
 
-  if (q.error) {
+  // A failed refetch keeps the page: only a printer that never loaded is an error page.
+  if (q.error && !q.data) {
     return (
       <div className="page">
         <div className="notice" data-tone="bad">{q.error}</div>
@@ -97,6 +117,22 @@ export function PrinterDetailPage() {
       toast.ok(r.cleared ? 'Pinned certificate forgotten.' : 'No pinned certificate was stored.');
     } catch (e) {
       toast.error(e);
+    }
+  }
+
+  async function downloadDiagnostics() {
+    if (!printer) return;
+    setDiagBusy(true);
+    setDiagError(null);
+    try {
+      const data = await api.get<unknown>(`/printers/${printer.id}/diagnostics`);
+      const name = `diagnostics-${safeFilename(printer.name)}.json`;
+      saveJson(name, data);
+      toast.ok(`Saved ${name}.`);
+    } catch (e) {
+      setDiagError(diagnosticsProblem(e));
+    } finally {
+      setDiagBusy(false);
     }
   }
 
@@ -134,6 +170,7 @@ export function PrinterDetailPage() {
             </span>
           </div>
           <div className="card-body stack">
+            {printer && <BedControl printer={printer} variant="detail" onChanged={q.reload} />}
             {!printer ? (
               <Skeleton height={120} />
             ) : !status ? (
@@ -224,10 +261,25 @@ export function PrinterDetailPage() {
               </dl>
             )}
             {printer?.connection_kind === 'bambu-lan' && (
-              <div style={{ marginTop: 12 }}>
-                <Button size="sm" variant="ghost" onClick={forgetTrust}>
-                  <Icon name="lock" size={13} /> Forget pinned certificate…
-                </Button>
+              <div className="stack" style={{ marginTop: 12, gap: 6 }}>
+                <div className="row">
+                  <Button size="sm" variant="ghost" onClick={forgetTrust}>
+                    <Icon name="lock" size={13} /> Forget pinned certificate…
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={downloadDiagnostics} busy={diagBusy} aria-describedby="diagnostics-hint">
+                    {!diagBusy && <Icon name="download" size={13} />} Download diagnostics
+                  </Button>
+                </div>
+                {diagError && (
+                  <div className="notice" data-tone="bad" role="alert">
+                    <Icon name="alert" size={14} />
+                    <span>{diagError}</span>
+                  </div>
+                )}
+                <div className="field-hint" id="diagnostics-hint">
+                  Diagnostics: what this printer reports, as a JSON file for a hardware compatibility report. The serial
+                  number, network addresses, access code and print names are replaced with placeholders on the server.
+                </div>
               </div>
             )}
           </div>

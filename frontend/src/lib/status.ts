@@ -5,6 +5,7 @@ import type {
   Link,
   MaintenanceState,
   OrderStatus,
+  Printer,
   PrinterStatus,
   RunOutcome,
 } from '../api/types';
@@ -31,7 +32,8 @@ export const ACTIVITY_LABELS: Record<Activity, StatusLabel> = {
   preparing: { label: 'Preparing', tone: 'info' },
   printing: { label: 'Printing', tone: 'info' },
   paused: { label: 'Paused', tone: 'warn' },
-  finished: { label: 'Finished · plate on bed', tone: 'ok' },
+  // Whether the finished plate is still on the bed is the printer row's bed_clear flag: see bedState.
+  finished: { label: 'Finished', tone: 'ok' },
   failed: { label: 'Failed', tone: 'bad' },
 };
 
@@ -57,13 +59,56 @@ export function isIdle(status: PrinterStatus | null | undefined): boolean {
   return !!status && status.link === 'online' && status.activity === 'idle';
 }
 
-/** Needs an operator: connection problem, paused, failed, plate to clear, or a reported error. */
+/**
+ * Needs an operator, judged from the status alone: connection problem, paused, failed,
+ * finished (a plate to clear) or a reported error. Prefer printerNeedsAttention, which
+ * knows whether the plate was already cleared.
+ */
 export function needsAttention(status: PrinterStatus | null | undefined): boolean {
   if (!status) return false;
   if (status.link === 'disabled' || status.link === 'connecting') return false;
   if (status.link !== 'online') return true;
   if (status.errors.length > 0) return true;
   return status.activity === 'paused' || status.activity === 'failed' || status.activity === 'finished';
+}
+
+/**
+ * What is on the bed, as far as Print Farm OS knows:
+ * - `in_use`: a print is being prepared, printing or paused;
+ * - `occupied`: a print ended and nobody has confirmed the plate was removed;
+ * - `clear`: an operator confirmed the plate was removed;
+ * - `unknown`: the server did not say (or the printer is disabled).
+ * A printer cannot sense its bed: it reports "finished" until the next print starts.
+ */
+export type BedState = 'in_use' | 'occupied' | 'clear' | 'unknown';
+
+type BedPrinter = Pick<Printer, 'status'> & { bed_clear?: boolean | null; enabled?: boolean };
+
+export function bedState(printer: BedPrinter): BedState {
+  if (typeof printer.bed_clear !== 'boolean' || printer.enabled === false) return 'unknown';
+  const activity = printer.status?.activity;
+  if (activity === 'preparing' || activity === 'printing' || activity === 'paused') return 'in_use';
+  return printer.bed_clear ? 'clear' : 'occupied';
+}
+
+/** Needs an operator: connection problem, paused, a reported error, or a plate to clear. */
+export function printerNeedsAttention(printer: BedPrinter): boolean {
+  const bed = bedState(printer);
+  if (bed === 'unknown') return needsAttention(printer.status);
+  if (bed === 'occupied') return true;
+  const s = printer.status;
+  if (!s || s.link === 'disabled' || s.link === 'connecting') return false;
+  if (s.link !== 'online') return true;
+  return s.errors.length > 0 || s.activity === 'paused';
+}
+
+/** Free for the next plate: online, no print running, nothing on the bed, nothing to look at. */
+export function isReady(printer: BedPrinter): boolean {
+  const s = printer.status;
+  if (!s || s.link !== 'online') return false;
+  const bed = bedState(printer);
+  if (bed === 'unknown') return s.activity === 'idle';
+  return bed === 'clear' && s.errors.length === 0;
 }
 
 export const JOB_LABELS: Record<JobStatus, StatusLabel> = {

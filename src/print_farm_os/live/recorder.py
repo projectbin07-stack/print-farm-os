@@ -55,6 +55,7 @@ def _start_run(s: Session, p: Printer, st: PrinterStatus, now: datetime) -> Prin
     )
     s.add(run)
     s.flush()
+    p.bed_clear = False  # until an operator confirms the plate was removed
     if job is not None:
         job.status = "printing"
         if job.order is not None:
@@ -193,6 +194,16 @@ def record_transition(
                     printer_id=p.id,
                 )
             run = None
+
+    # First sight of a printer that sits on a finished print Print Farm OS did not record:
+    # its plate is presumably still on the bed. (A print it did record already cleared the
+    # flag when it started, and an operator may have confirmed the plate since.)
+    if prev_act is None and run is None and act in (Activity.FINISHED, Activity.FAILED):
+        last = s.scalar(
+            select(PrintRun).where(PrintRun.printer_id == p.id).order_by(PrintRun.id.desc())
+        )
+        if last is None or (after.task_name or "") != last.task_name:
+            p.bed_clear = False
 
     if act in ACTIVE:
         if (

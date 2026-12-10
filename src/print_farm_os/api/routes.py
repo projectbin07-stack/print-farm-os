@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import tempfile
 from collections.abc import Iterator
 from dataclasses import asdict
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 from starlette.websockets import WebSocketDisconnect
 
 from .. import __version__
@@ -19,16 +23,20 @@ from ..services import (
     NotFound,
     ServiceError,
     analytics,
+    backup,
+    documents,
     events,
     inventory,
     maintenance,
     orders,
     planning,
     runs,
+    tasks,
 )
 from ..services import files as file_svc
 from ..services import jobs as job_svc
 from ..services import printers as printer_svc
+from ..services import products as product_svc
 from ..services import settings as settings_svc
 from ..services.registry import model_info, registry
 from . import schemas
@@ -90,6 +98,42 @@ def put_settings(body: schemas.SettingsBody, request: Request, s: Session = DB) 
     s.commit()
     state(request).hub.refresh_settings()
     return result
+
+
+@router.post("/notifications/test", tags=["system"])
+async def test_notification(request: Request) -> dict[str, Any]:
+    """Send one test message to the saved webhook, in the saved format."""
+    hub = state(request).hub
+    if not hub.notify_config.url:
+        raise ServiceError("set a webhook URL and save the settings first")
+    result: dict[str, Any] = await hub.test_notification()
+    return result
+
+
+@router.get("/backup", tags=["system"])
+def download_backup(request: Request) -> FileResponse:
+    """A zip with a consistent database snapshot, the uploaded files and the pinned
+    certificate fingerprints. Printer access codes are not included."""
+    fd, name = tempfile.mkstemp(prefix="pfos-backup-", suffix=".zip")
+    os.close(fd)
+    try:
+        backup.write(state(request).settings, Path(name))
+    except BaseException:
+        os.unlink(name)
+        raise
+    return FileResponse(
+        name,
+        media_type="application/zip",
+        filename=backup.default_name(),
+        background=BackgroundTask(os.unlink, name),
+    )
+
+
+@router.get("/backups", tags=["system"])
+def list_backups(request: Request) -> dict[str, Any]:
+    """Database snapshots written automatically before schema migrations."""
+    settings = state(request).settings
+    return {"dir": str(settings.backup_dir), "automatic": backup.automatic(settings)}
 
 
 # -- printers -----------------------------------------------------------------------------------
@@ -163,6 +207,21 @@ async def printer_command(
     return {"sent": body.command, "sequence_id": seq}
 
 
+@router.post("/printers/{printer_id}/bed-clear", tags=["printers"])
+def bed_clear(
+    printer_id: int, body: schemas.BedClearBody, request: Request, s: Session = DB
+) -> dict[str, Any]:
+    """Confirm that the finished plate was removed (``clear: false`` undoes it).
+
+    Printers report "finished" until their next print and cannot tell that the bed is empty,
+    so an operator says so; the planner and the task board use it.
+    """
+    p = printer_svc.set_bed_clear(s, printer_id, body.clear)
+    s.commit()
+    state(request).hub.printer_changed(printer_id)
+    return _printer_out(request, s, p)
+
+
 @router.delete("/printers/{printer_id}/trust", tags=["printers"])
 async def clear_trust(printer_id: int, request: Request) -> dict[str, Any]:
     """Forget the pinned TLS certificate, for example after a mainboard replacement."""
@@ -202,8 +261,11 @@ async def discover(request: Request, seconds: float = Query(6.0, ge=1, le=30)) -
 
 
 @router.get("/files", tags=["files"])
-def list_files(s: Session = DB) -> list[dict[str, Any]]:
-    return [file_svc.summary(f) for f in file_svc.list_all(s)]
+def list_files(request: Request, s: Session = DB) -> list[dict[str, Any]]:
+    files = file_svc.list_all(s)
+    for f in files:
+        file_svc.ensure_thumbnail(f, state(request).settings.files_dir)
+    return [file_svc.summary(f) for f in files]
 
 
 @router.post("/files", status_code=201, tags=["files"])
@@ -231,10 +293,25 @@ def download_file(file_id: int, request: Request, s: Session = DB) -> FileRespon
     return FileResponse(path, filename=pf.filename)
 
 
+@router.get("/files/{file_id}/thumbnail", tags=["files"])
+def file_thumbnail(file_id: int, request: Request, s: Session = DB) -> FileResponse:
+    """The plate preview the slicer stored in the file, as PNG."""
+    files_dir = state(request).settings.files_dir
+    pf = file_svc.get(s, file_id)
+    path = file_svc.thumbnail_path(pf, files_dir)
+    if not file_svc.ensure_thumbnail(pf, files_dir) or not path.exists():
+        raise NotFound("this file has no preview image")
+    return FileResponse(
+        path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"}
+    )
+
+
 @router.post("/files/{file_id}/reanalyze", tags=["files"])
 def reanalyze(file_id: int, request: Request, s: Session = DB) -> dict[str, Any]:
+    files_dir = state(request).settings.files_dir
     pf = file_svc.get(s, file_id)
-    file_svc.analyze(pf, state(request).settings.files_dir)
+    file_svc.analyze(pf, files_dir)
+    pf.thumbnail = file_svc.extract_thumbnail(pf, files_dir)
     return file_svc.summary(pf)
 
 
@@ -275,6 +352,12 @@ def cancel_job(job_id: int, s: Session = DB) -> dict[str, Any]:
 @router.delete("/jobs/{job_id}", status_code=204, tags=["jobs"])
 def delete_job(job_id: int, s: Session = DB) -> None:
     job_svc.delete(s, job_id)
+
+
+@router.get("/tasks", tags=["jobs"])
+def operator_tasks(request: Request, s: Session = DB) -> dict[str, Any]:
+    """The operator's work list: plates to clear, prints to start, printers needing attention."""
+    return tasks.build(s, state(request).hub.statuses(), now())
 
 
 @router.post("/plan", tags=["jobs"])
@@ -356,24 +439,75 @@ def stock(s: Session = DB) -> list[dict[str, Any]]:
 # -- orders -------------------------------------------------------------------------------------
 
 
+@router.get("/products", tags=["products"])
+def list_products(include_inactive: bool = False, s: Session = DB) -> list[dict[str, Any]]:
+    return product_svc.describe_all(s, include_inactive)
+
+
+@router.post("/products", status_code=201, tags=["products"])
+def create_product(body: schemas.ProductBody, s: Session = DB) -> dict[str, Any]:
+    p = product_svc.create(s, product_svc.ProductInput(**body.model_dump()))
+    return product_svc.describe(s, p)
+
+
+@router.get("/products/{product_id}", tags=["products"])
+def get_product(product_id: int, s: Session = DB) -> dict[str, Any]:
+    return product_svc.describe(s, product_svc.get(s, product_id))
+
+
+@router.put("/products/{product_id}", tags=["products"])
+def update_product(product_id: int, body: schemas.ProductBody, s: Session = DB) -> dict[str, Any]:
+    p = product_svc.update(s, product_id, product_svc.ProductInput(**body.model_dump()))
+    return product_svc.describe(s, p)
+
+
+@router.delete("/products/{product_id}", status_code=204, tags=["products"])
+def delete_product(product_id: int, s: Session = DB) -> None:
+    product_svc.delete(s, product_id)
+
+
 @router.get("/orders", tags=["orders"])
 def list_orders(s: Session = DB) -> list[dict[str, Any]]:
-    return [orders.to_dict(o) for o in orders.list_all(s)]
+    return orders.describe_all(s)
 
 
 @router.post("/orders", status_code=201, tags=["orders"])
 def create_order(body: schemas.OrderBody, s: Session = DB) -> dict[str, Any]:
-    return orders.to_dict(orders.create(s, orders.OrderInput(**body.model_dump())))
+    return orders.to_dict(s, orders.create(s, orders.OrderInput(**body.model_dump())))
+
+
+@router.get("/orders/{order_id}", tags=["orders"])
+def get_order(order_id: int, s: Session = DB) -> dict[str, Any]:
+    return orders.to_dict(s, orders.get(s, order_id))
 
 
 @router.put("/orders/{order_id}", tags=["orders"])
 def update_order(order_id: int, body: schemas.OrderBody, s: Session = DB) -> dict[str, Any]:
-    return orders.to_dict(orders.update(s, order_id, orders.OrderInput(**body.model_dump())))
+    o = orders.update(s, order_id, orders.OrderInput(**body.model_dump()))
+    return orders.to_dict(s, o)
+
+
+@router.delete("/orders/{order_id}", status_code=204, tags=["orders"])
+def delete_order(order_id: int, s: Session = DB) -> None:
+    orders.delete(s, order_id)
 
 
 @router.post("/orders/{order_id}/status", tags=["orders"])
 def order_status(order_id: int, body: schemas.OrderStatusBody, s: Session = DB) -> dict[str, Any]:
-    return orders.to_dict(orders.set_status(s, order_id, body.status))
+    return orders.to_dict(s, orders.set_status(s, order_id, body.status))
+
+
+@router.post("/orders/{order_id}/release", tags=["orders"])
+def release_order(order_id: int, s: Session = DB) -> dict[str, Any]:
+    """Queue the plates of every product line that has none yet (plates = quantity divided by
+    the parts per plate, rounded up)."""
+    return orders.to_dict(s, orders.release(s, order_id))
+
+
+@router.get("/orders/{order_id}/quote.html", tags=["orders"], response_class=HTMLResponse)
+def order_document(order_id: int, s: Session = DB) -> HTMLResponse:
+    """A printable quote (while the order is a quote) or order confirmation."""
+    return HTMLResponse(documents.order_document(s, orders.get(s, order_id)))
 
 
 # -- maintenance --------------------------------------------------------------------------------

@@ -49,7 +49,7 @@ def _printer_state(p: Printer, status: PrinterStatus | None, notes: list[str]) -
     if not p.enabled:
         return pp.PrinterState(offline=True)
     if p.connection_kind == "manual":
-        return pp.PrinterState()
+        return pp.PrinterState(plate_on_bed=not p.bed_clear)
     if status is None or status.link != Link.ONLINE:
         notes.append(f"{p.name}: not connected, planned as offline")
         return pp.PrinterState(offline=True)
@@ -61,9 +61,8 @@ def _printer_state(p: Printer, status: PrinterStatus | None, notes: list[str]) -
         if status.activity == Activity.PAUSED:
             notes.append(f"{p.name}: paused; planned as if it resumes now")
         return pp.PrinterState(available_at_min=max(0.0, remaining), plate_on_bed=True)
-    if status.activity in (Activity.FINISHED, Activity.FAILED):
-        return pp.PrinterState(plate_on_bed=True)
-    return pp.PrinterState()
+    # Not printing: the plate is on the bed until an operator has confirmed it was removed.
+    return pp.PrinterState(plate_on_bed=not p.bed_clear)
 
 
 def _planner_job(job: Job, copies: int, now: datetime) -> pp.Job:

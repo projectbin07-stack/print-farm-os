@@ -30,6 +30,8 @@ class JobInput:
     materials: list[str] = field(default_factory=list)
     printer_models: list[str] = field(default_factory=list)
     notes: str = ""
+    parts_per_plate: int = 1
+    order_line_id: int | None = None
 
 
 def get(s: Session, job_id: int) -> Job:
@@ -51,6 +53,8 @@ def _validate(s: Session, data: JobInput) -> None:
         raise ServiceError("name must be 1-128 characters")
     if not 1 <= data.copies <= 1000:
         raise ServiceError("copies must be 1-1000")
+    if not 1 <= data.parts_per_plate <= 100_000:
+        raise ServiceError("parts_per_plate must be 1-100000")
     if data.file_id is not None:
         file_svc.get(s, data.file_id)
     if data.order_id is not None and s.get(Order, data.order_id) is None:
@@ -85,6 +89,8 @@ def create(s: Session, data: JobInput) -> Job:
         materials=list(data.materials),
         printer_models=[printer_spec(k).key for k in data.printer_models],  # type: ignore[union-attr]
         notes=data.notes,
+        parts_per_plate=data.parts_per_plate,
+        order_line_id=data.order_line_id,
     )
     s.add(job)
     s.flush()
@@ -108,6 +114,7 @@ def update(s: Session, job_id: int, data: JobInput) -> Job:
     job.materials = list(data.materials)
     job.printer_models = list(data.printer_models)
     job.notes = data.notes
+    job.parts_per_plate = data.parts_per_plate
     if job.status == "done" and job.copies_done < job.copies:
         job.status = "queued"
     return job
@@ -164,6 +171,8 @@ def match_task(s: Session, task_name: str) -> Job | None:
 
 def copy_finished(s: Session, job: Job) -> None:
     job.copies_done = min(job.copies, job.copies_done + 1)
+    if job.status == "cancelled":
+        return  # the copy counts, but a cancelled job does not go back into the queue
     if job.copies_done >= job.copies:
         job.status = "done"
         events.record(s, "job.done", f"{job.name}: all {job.copies} done", data={"job_id": job.id})
@@ -219,6 +228,9 @@ def to_dict(job: Job) -> dict[str, Any]:
         "file_name": job.file.filename if job.file else None,
         "order_id": job.order_id,
         "order_reference": job.order.reference if job.order else None,
+        "order_line_id": job.order_line_id,
+        "parts_per_plate": job.parts_per_plate,
+        "has_thumbnail": bool(job.file is not None and job.file.thumbnail),
         "copies": job.copies,
         "copies_done": job.copies_done,
         "priority": job.priority,

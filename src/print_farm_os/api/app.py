@@ -24,6 +24,7 @@ from ..live.hub import ConnectionFactory, LiveHub
 from ..live.trust import TrustStore
 from ..secrets import SecretStore, make_secret_store
 from ..services import ServiceError
+from .diagnostics_routes import router as diagnostics_router
 from .routes import router
 
 log = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ def create_app(
     settings = settings or Settings()
     settings.ensure_dirs()
     db = Database(settings.db_url)
-    migrate(db)
+    migrate(db, backup_dir=settings.backup_dir)
     store = secrets or make_secret_store(settings.secret_backend)
     trust = TrustStore(settings.trust_dir)
     hub_kwargs: dict[str, Any] = {}
@@ -128,6 +129,7 @@ def create_app(
         )
 
     app.include_router(router)
+    app.include_router(diagnostics_router)
 
     index = STATIC / "index.html"
     if (STATIC / "assets").is_dir():

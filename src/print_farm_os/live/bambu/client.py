@@ -7,11 +7,12 @@ it onto the asyncio loop.
 
 from __future__ import annotations
 
+import copy
 import logging
 import ssl
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -34,7 +35,21 @@ PUSHALL_MIN_INTERVAL_S = 300.0  # OpenBambuAPI: not more often than every 5 minu
 STALE_AFTER_S = 90.0  # no report for this long: the link is considered offline
 BACKOFF_S = (2.0, 5.0, 10.0, 30.0, 60.0)
 
+# A report that carries all of these (and is not tiny) is a full state, not a delta.
+FULL_REPORT_KEYS = ("gcode_state", "mc_percent", "mc_remaining_time", "nozzle_temper", "bed_temper")
+FULL_REPORT_MIN_KEYS = 15
+
 StatusCallback = Callable[[PrinterStatus], None]
+
+
+def looks_full(update: Mapping[str, Any]) -> bool:
+    """Whether a report message is a full state (the answer to pushall) rather than a delta."""
+    p = update.get("print")
+    return (
+        isinstance(p, Mapping)
+        and len(p) >= FULL_REPORT_MIN_KEYS
+        and all(k in p for k in FULL_REPORT_KEYS)
+    )
 
 
 class BambuConnection:
@@ -72,6 +87,10 @@ class BambuConnection:
         self._last_pushall = 0.0
         self._last_report = 0.0
         self.signing_required: bool | None = None
+        # Counters for diagnostics; they are never used to make decisions.
+        self.messages_received = 0
+        self.full_reports = 0
+        self._last_message: float | None = None
         self._status = PrinterStatus(printer_id, link=Link.CONNECTING, simulated=simulated)
 
     # -- public -------------------------------------------------------------------------------
@@ -112,6 +131,16 @@ class BambuConnection:
             raise ConnectionError(f"publish failed: {mqtt.error_string(info.rc)}")
         log.info("printer %s: sent %s (sequence %s)", self.printer_id, command, seq)
         return seq
+
+    def raw_state(self) -> dict[str, Any]:
+        """A copy of the merged report state as last received (for diagnostics)."""
+        with self._lock:
+            return copy.deepcopy(self._state)
+
+    def last_message_age_s(self) -> float | None:
+        """Seconds since the last report message, or None if none has arrived yet."""
+        last = self._last_message
+        return None if last is None else max(0.0, time.monotonic() - last)
 
     def request_full_state(self, force: bool = False) -> bool:
         client = self._client
@@ -202,8 +231,11 @@ class BambuConnection:
             update = protocol.decode(bytes(msg.payload))
             if update is None:
                 return
-            self._last_report = time.monotonic()
+            self._last_report = self._last_message = time.monotonic()
             with self._lock:
+                self.messages_received += 1
+                if looks_full(update):
+                    self.full_reports += 1
                 protocol.merge(self._state, update)
                 snapshot = self._state
                 self.signing_required = protocol.signing_required(snapshot)
@@ -265,3 +297,6 @@ def _is_auth_failure(rc: Any) -> bool:
     value = getattr(rc, "value", rc)
     # MQTT 3.1.1 CONNACK: 4 bad username or password, 5 not authorised (paho v2 maps to 134/135).
     return value in (4, 5, 134, 135)
+
+
+is_auth_failure = _is_auth_failure

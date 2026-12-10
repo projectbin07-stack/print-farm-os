@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import io
 import json
@@ -28,6 +30,16 @@ from .registry import registry
 log = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+MAX_THUMBNAIL_BYTES = 4 * 1024 * 1024
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+# Where slicers put a plate preview inside a 3MF, most specific first.
+_THUMBNAIL_MEMBERS = (
+    "Metadata/thumbnail.png",
+    "thumbnail/thumbnail.png",
+    "Thumbnails/thumbnail.png",
+)
+_PLATE_PNG = re.compile(r"^Metadata/plate_(\d+)\.png$")
+_GCODE_THUMB_BEGIN = re.compile(r"^;\s*thumbnail begin (\d+)[x ](\d+) (\d+)")
 _UNSAFE = re.compile(r"[^\w.\- ()+]")
 # Fields of the gcode-insight analysis that are too large to keep per file.
 _DROP = ("layers", "tool_change_events")
@@ -96,6 +108,7 @@ def store(s: Session, files_dir: Path, filename: str, stream: BinaryIO) -> tuple
     s.add(pf)
     s.flush()
     analyze(pf, files_dir)
+    ensure_thumbnail(pf, files_dir)
     events.record(s, "file.uploaded", f"Uploaded {name}", data={"file_id": pf.id, "kind": kind})
     return pf, True
 
@@ -149,6 +162,83 @@ def _analyze_mesh(pf: PrintFile, path: Path) -> None:
     pf.analysis = report
 
 
+def thumbnail_path(pf: PrintFile, files_dir: Path) -> Path:
+    return files_dir / "thumbs" / f"{pf.sha256[:32]}.png"
+
+
+def _thumbnail_from_3mf(path: Path) -> bytes | None:
+    """The first plate's preview from a Bambu Studio / OrcaSlicer / PrusaSlicer 3MF."""
+    with zipfile.ZipFile(path) as z:
+        infos = {i.filename: i for i in z.infolist()}
+        plates = sorted(
+            (int(m.group(1)), name) for name in infos if (m := _PLATE_PNG.match(name)) is not None
+        )
+        for name in [n for _i, n in plates] + list(_THUMBNAIL_MEMBERS):
+            info = infos.get(name)
+            # The declared size is checked before reading: an archive is untrusted input.
+            if info is not None and 0 < info.file_size <= MAX_THUMBNAIL_BYTES:
+                return z.read(info)
+    return None
+
+
+def _thumbnail_from_gcode(path: Path, scan_bytes: int = 4 * 1024 * 1024) -> bytes | None:
+    """The largest PNG preview a slicer embedded in G-code comments, if there is one.
+
+    PrusaSlicer and OrcaSlicer write ``; thumbnail begin WxH LENGTH``, base64 lines and
+    ``; thumbnail end`` near the top of the file.
+    """
+    best: tuple[int, bytes] | None = None
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        head = fh.read(scan_bytes)
+    lines = iter(head.splitlines())
+    for line in lines:
+        m = _GCODE_THUMB_BEGIN.match(line.strip())
+        if m is None:
+            continue
+        width, height, length = (int(g) for g in m.groups())
+        if length > MAX_THUMBNAIL_BYTES * 2:
+            continue
+        chunks: list[str] = []
+        for body in lines:
+            body = body.strip()
+            if body.startswith("; thumbnail end") or body.startswith(";thumbnail end"):
+                break
+            chunks.append(body.lstrip("; "))
+        try:
+            data = base64.b64decode("".join(chunks), validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        if data.startswith(_PNG_MAGIC) and (best is None or width * height > best[0]):
+            best = (width * height, data)
+    return best[1] if best else None
+
+
+def extract_thumbnail(pf: PrintFile, files_dir: Path) -> bool:
+    """Look for a preview image inside the stored file and save it. True when one was found."""
+    path = path_of(pf, files_dir)
+    data: bytes | None = None
+    try:
+        if pf.kind in ("gcode.3mf", "3mf"):
+            data = _thumbnail_from_3mf(path)
+        elif pf.kind == "gcode":
+            data = _thumbnail_from_gcode(path)
+    except (OSError, zipfile.BadZipFile, ValueError, KeyError) as exc:
+        log.info("no thumbnail read from %s: %s", pf.filename, exc)
+    if not data or not data.startswith(_PNG_MAGIC) or len(data) > MAX_THUMBNAIL_BYTES:
+        return False
+    dest = thumbnail_path(pf, files_dir)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return True
+
+
+def ensure_thumbnail(pf: PrintFile, files_dir: Path) -> bool:
+    """Extract the preview once per file (files stored before v0.2.0 have not been looked at)."""
+    if pf.thumbnail is None:
+        pf.thumbnail = extract_thumbnail(pf, files_dir)
+    return bool(pf.thumbnail)
+
+
 def get(s: Session, file_id: int) -> PrintFile:
     pf = s.get(PrintFile, file_id)
     if pf is None:
@@ -166,6 +256,7 @@ def delete(s: Session, files_dir: Path, file_id: int) -> None:
     if used is not None:
         raise Conflict(f"file is used by active job {used.name!r}")
     (files_dir / pf.stored_name).unlink(missing_ok=True)
+    thumbnail_path(pf, files_dir).unlink(missing_ok=True)
     s.delete(pf)
 
 
@@ -188,6 +279,7 @@ def summary(pf: PrintFile) -> dict[str, Any]:
         "uploaded_at": pf.uploaded_at.isoformat(),
         "analysis_error": pf.analysis_error,
         "tool": a.get("tool"),
+        "thumbnail": bool(pf.thumbnail),
     }
     if pf.kind in ("gcode", "gcode.3mf") and a:
         out.update(

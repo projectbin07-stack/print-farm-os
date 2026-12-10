@@ -1,4 +1,9 @@
-"""Command line: ``print-farm-os serve | demo | simulate | discover | migrate``."""
+"""Command line: ``print-farm-os <command>``.
+
+``serve`` runs the server; ``demo`` runs it against simulated printers; ``backup``, ``restore``
+and ``migrate`` look after the data; ``discover``, ``validate``, ``simulate`` and ``replay`` are
+for setting up and testing printer connections.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ from typing import Any
 
 from . import __version__
 from .config import Settings, default_data_dir
+from .lock import DataDirInUse, DataDirLock
 
 
 def setup_logging(settings: Settings, verbose: bool) -> None:
@@ -47,18 +53,39 @@ async def _serve(app: Any, settings: Settings) -> None:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    from .api.app import create_app, load_or_create_token
-
     settings = Settings(
         data_dir=Path(args.data_dir) if args.data_dir else default_data_dir(),
         host=args.host,
         port=args.port,
         connect_printers=not args.no_connect,
     )
-    setup_logging(settings, args.verbose)
-    app = create_app(settings)
     shown = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host
     url = f"http://{shown}:{settings.port}"
+    lock = DataDirLock(settings.data_dir)
+    try:
+        lock.acquire(url)
+    except DataDirInUse:
+        running = lock.holder_url()
+        print(
+            f"Print Farm OS is already running with the data directory {settings.data_dir}"
+            + (f": {running}" if running else "."),
+            file=sys.stderr,
+        )
+        if args.open and running:
+            webbrowser.open(running)  # a second double-click shows the running instance
+            return 0
+        return 1
+    try:
+        return _run_server(args, settings, url)
+    finally:
+        lock.release()
+
+
+def _run_server(args: argparse.Namespace, settings: Settings, url: str) -> int:
+    from .api.app import create_app, load_or_create_token
+
+    setup_logging(settings, args.verbose)
+    app = create_app(settings)
     if settings.host not in ("127.0.0.1", "localhost", "::1"):
         token = load_or_create_token(settings)
         print(f"API token (also in {settings.data_dir / 'api-token'}): {token}")
@@ -106,6 +133,11 @@ async def _demo(args: argparse.Namespace) -> None:
     settings = Settings(
         data_dir=data_dir, host="127.0.0.1", port=args.port, secret_backend="memory"
     )
+    lock = DataDirLock(data_dir)
+    try:
+        lock.acquire(f"http://127.0.0.1:{args.port}")
+    except DataDirInUse as exc:
+        raise SystemExit(f"error: {exc}") from exc
     setup_logging(settings, args.verbose)
     if args.reset and settings.db_path.exists():
         for suffix in ("", "-wal", "-shm"):
@@ -221,6 +253,7 @@ async def _demo(args: argparse.Namespace) -> None:
         await _serve(app, replace(settings))
     finally:
         await farm.stop()
+        lock.release()
 
 
 def cmd_demo(args: argparse.Namespace) -> int:
@@ -283,6 +316,62 @@ def cmd_discover(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backup(args: argparse.Namespace) -> int:
+    from .services import ServiceError, backup
+
+    settings = Settings(data_dir=Path(args.data_dir) if args.data_dir else default_data_dir())
+    dest = Path(args.out) if args.out else Path.cwd() / backup.default_name()
+    try:
+        manifest = backup.write(settings, dest)
+    except ServiceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"Backup written to {dest} (schema {manifest['schema_revision']}, "
+        f"{manifest['files']} files). Printer access codes are not included."
+    )
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    from .services import ServiceError, backup
+
+    settings = Settings(data_dir=Path(args.data_dir) if args.data_dir else default_data_dir())
+    source = Path(args.backup)
+    try:
+        manifest = backup.read_manifest(source)
+    except ServiceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"Backup from {manifest.get('created_at')} (Print Farm OS {manifest.get('version')}, "
+        f"schema {manifest.get('schema_revision')}).\n"
+        f"It replaces the data in {settings.data_dir}. The current data is kept in a "
+        "before-restore-<time> folder there."
+    )
+    if not args.yes and input("Restore now? [y/N] ").strip().lower() not in ("y", "yes"):
+        print("Nothing was changed.")
+        return 1
+    lock = DataDirLock(settings.data_dir)
+    try:
+        lock.acquire()
+    except DataDirInUse:
+        print("error: stop Print Farm OS before restoring; it is using this data.", file=sys.stderr)
+        return 1
+    try:
+        result = backup.restore(settings, source)
+    except ServiceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        lock.release()
+    print(f"Restored. The database is at schema {result['schema_revision']}.")
+    if result["previous_data"]:
+        print(f"The previous data is in {result['previous_data']}.")
+    print("Printer access codes are not part of a backup: check them in each printer's settings.")
+    return 0
+
+
 def cmd_migrate(args: argparse.Namespace) -> int:
     from .db import Database, migrate
     from .db.engine import current_revision
@@ -290,7 +379,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     settings = Settings(data_dir=Path(args.data_dir) if args.data_dir else default_data_dir())
     settings.ensure_dirs()
     db = Database(settings.db_url)
-    migrate(db)
+    migrate(db, backup_dir=settings.backup_dir)
     print(f"{settings.db_path}: schema revision {current_revision(db)}")
     return 0
 
@@ -352,6 +441,21 @@ def build_parser() -> argparse.ArgumentParser:
     mg = sub.add_parser("migrate", help="upgrade the database schema")
     mg.add_argument("--data-dir")
     mg.set_defaults(fn=cmd_migrate)
+
+    bk = sub.add_parser("backup", help="write a backup zip (safe while the server runs)")
+    bk.add_argument("--data-dir")
+    bk.add_argument("--out", help="backup file (default: a dated zip in the current folder)")
+    bk.set_defaults(fn=cmd_backup)
+
+    rs = sub.add_parser("restore", help="replace the data with a backup (server must be stopped)")
+    rs.add_argument("backup", help="a zip written by `print-farm-os backup` or the web interface")
+    rs.add_argument("--data-dir")
+    rs.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    rs.set_defaults(fn=cmd_restore)
+
+    from .diagnostics import cli as diagnostics_cli
+
+    diagnostics_cli.add_parsers(sub)
     return p
 
 

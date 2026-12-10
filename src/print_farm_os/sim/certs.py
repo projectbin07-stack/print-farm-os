@@ -40,9 +40,19 @@ def make_cert(common_name: str, directory: Path) -> tuple[Path, Path]:
     return cert_path, key_path
 
 
-def server_context(common_name: str, directory: Path | None = None) -> ssl.SSLContext:
+def server_context(
+    common_name: str, directory: Path | None = None, *, reuse: bool = False
+) -> ssl.SSLContext:
+    """A TLS server context with a self-signed certificate for ``common_name``.
+
+    ``reuse``: keep using the certificate already in ``directory`` instead of making a new one,
+    so a client that pinned its fingerprint still trusts the server after a restart.
+    """
     d = directory or Path(tempfile.mkdtemp(prefix="pfos-sim-"))
-    cert, key = make_cert(common_name, d)
+    d.mkdir(parents=True, exist_ok=True)
+    cert, key = d / f"{common_name}.crt", d / f"{common_name}.key"
+    if not (reuse and cert.is_file() and key.is_file()):
+        cert, key = make_cert(common_name, d)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(cert, key)

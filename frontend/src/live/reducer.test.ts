@@ -36,6 +36,30 @@ describe('liveReducer', () => {
     expect(s.printersSeq).toBe(2);
   });
 
+  it('counts activity and link changes, not telemetry noise', () => {
+    let s = liveReducer(initialLiveState, { type: 'message', message: { type: 'snapshot', statuses: [st(1)] } });
+    const base = s.activitySeq;
+    s = liveReducer(s, { type: 'message', message: { type: 'status', status: st(1, { nozzle_c: 215, progress_pct: 12 }) } });
+    expect(s.activitySeq).toBe(base);
+    s = liveReducer(s, { type: 'message', message: { type: 'status', status: st(1, { activity: 'finished' }) } });
+    expect(s.activitySeq).toBe(base + 1);
+    s = liveReducer(s, { type: 'message', message: { type: 'status', status: st(1, { activity: 'finished', link: 'offline' }) } });
+    expect(s.activitySeq).toBe(base + 2);
+    // A reconnect snapshot that shows the same picture changes nothing; a different one counts once.
+    const same = liveReducer(s, { type: 'message', message: { type: 'snapshot', statuses: [st(1, { activity: 'finished', link: 'offline' })] } });
+    expect(same.activitySeq).toBe(base + 2);
+    const diff = liveReducer(s, { type: 'message', message: { type: 'snapshot', statuses: [st(1, { activity: 'idle' })] } });
+    expect(diff.activitySeq).toBe(base + 3);
+  });
+
+  it('asks for a printer refetch when a printer row changed', () => {
+    let s = liveReducer(initialLiveState, { type: 'message', message: { type: 'snapshot', statuses: [st(1)] } });
+    const before = s.printersSeq;
+    s = liveReducer(s, { type: 'message', message: { type: 'printer.changed', printer_id: 1 } });
+    expect(s.printersSeq).toBe(before + 1);
+    expect(s.statuses[1]).toBeDefined();
+  });
+
   it('removes printers', () => {
     let s = liveReducer(initialLiveState, { type: 'message', message: { type: 'snapshot', statuses: [st(1), st(2)] } });
     s = liveReducer(s, { type: 'message', message: { type: 'printer.removed', printer_id: 2 } });
@@ -61,6 +85,8 @@ describe('liveReducer', () => {
 describe('parseMessage', () => {
   it('accepts known shapes and drops the rest', () => {
     expect(parseMessage('{"type":"printer.removed","printer_id":3}')).toEqual({ type: 'printer.removed', printer_id: 3 });
+    expect(parseMessage('{"type":"printer.changed","printer_id":4}')).toEqual({ type: 'printer.changed', printer_id: 4 });
+    expect(parseMessage('{"type":"printer.changed"}')).toBeNull();
     expect(parseMessage('not json')).toBeNull();
     expect(parseMessage('{"type":"status"}')).toBeNull();
     expect(parseMessage('{"type":"other"}')).toBeNull();

@@ -85,3 +85,25 @@ def test_needs_a_printer(s: Session) -> None:
 def test_spool_text() -> None:
     assert planning.spool_text("pla  silk:#aabbcc") == "PLA SILK:#AABBCC"
     assert planning.spool_text("PETG") == "PETG"
+
+
+def test_a_plate_change_is_planned_only_while_the_bed_is_not_clear(s: Session) -> None:
+    from print_farm_os.services import printers as printer_svc
+
+    pid = add_printer(s, name="P", connection_kind="bambu-lan", host="h", serial="SERIAL0009")
+    bench = add_printer(s, name="Bench", model_key="a1", connection_kind="manual")
+    job(s, "clip", 60, ["PLA:#161616"])
+    done = {pid: PrinterStatus(pid, link=Link.ONLINE, activity=Activity.FINISHED)}
+
+    state = planning.build_input(s, done, T0).initial
+    assert state["P"].plate_on_bed is False and state["Bench"].plate_on_bed is False
+
+    printer_svc.set_bed_clear(s, pid, False)
+    printer_svc.set_bed_clear(s, bench, False)
+    state = planning.build_input(s, done, T0).initial
+    assert state["P"].plate_on_bed is True and state["Bench"].plate_on_bed is True
+
+    # While printing there is always a plate, whatever the flag says.
+    printer_svc.set_bed_clear(s, pid, True)
+    busy = {pid: PrinterStatus(pid, link=Link.ONLINE, activity=Activity.PRINTING, remaining_min=10)}
+    assert planning.build_input(s, busy, T0).initial["P"].plate_on_bed is True
