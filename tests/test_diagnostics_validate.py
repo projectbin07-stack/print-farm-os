@@ -25,7 +25,9 @@ CODE = "s3cr3tC0de"
 PRINT_NAME = "Customer Bracket v2"
 
 
-async def start_farm(tmp_path: Path, **kw: Any) -> tuple[SimFarm, SimPrinter, list[tuple[str, bytes]]]:
+async def start_farm(
+    tmp_path: Path, **kw: Any
+) -> tuple[SimFarm, SimPrinter, list[tuple[str, bytes]]]:
     p = SimPrinter(serial=SERIAL, model="p1s", access_code=CODE, seed=1, **kw)
     farm = SimFarm([p], speed=600, tick_s=0.05, cert_dir=tmp_path / "certs")
     (tmp_path / "certs").mkdir(exist_ok=True)
@@ -171,15 +173,16 @@ async def test_a_refused_access_code_is_fatal_and_still_reported(tmp_path: Path)
     assert "Read the access code again" in outcome.markdown
 
 
-def test_an_unreachable_printer_is_fatal(tmp_path: Path) -> None:
-    outcome = validate(
-        host="127.0.0.1", serial=SERIAL, access_code=CODE, port=1, seconds=1.0, out_dir=tmp_path
-    )
-    assert outcome.exit_code == 2
-    assert [c["id"] for c in outcome.report["checks"]] == ["tcp"]
-    assert outcome.report["checks"][0]["result"] == "FAIL"
-    assert "127.0.0.1" not in outcome.markdown and "not reachable" in outcome.markdown
-    assert outcome.zip_path is not None and outcome.zip_path.exists()
+def test_an_unreachable_printer_is_fatal_and_leaves_no_zip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PFOS_ACCESS_CODE", CODE)
+    argv = ["validate", "--host", "127.0.0.1", "--serial", SERIAL, "--port", "1"]
+    assert main([*argv, "--seconds", "1", "--out", str(tmp_path)]) == 2
+    console = capsys.readouterr().out
+    assert "[FAIL] TCP port reachable" in console and "No report was written" in console
+    assert "127.0.0.1" not in console and SERIAL not in console and CODE not in console
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_access_code_never_comes_from_the_command_line(
@@ -197,21 +200,33 @@ def test_the_access_code_never_comes_from_the_command_line(
     # Without the environment variable and without a terminal there is nothing to ask.
     monkeypatch.delenv("PFOS_ACCESS_CODE", raising=False)
     monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
-    assert main(["validate", "--host", "127.0.0.1", "--serial", SERIAL, "--out", str(tmp_path)]) == 2
+    assert (
+        main(["validate", "--host", "127.0.0.1", "--serial", SERIAL, "--out", str(tmp_path)]) == 2
+    )
     assert "PFOS_ACCESS_CODE" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(
     "extra",
-    [["--model", "ender-3"], ["--seconds", "0"], ["--port", "70000"]],
+    [
+        ["--serial", SERIAL, "--model", "ender-3"],
+        ["--serial", SERIAL, "--seconds", "0"],
+        ["--serial", SERIAL, "--port", "70000"],
+        ["--serial", "+"],  # an MQTT wildcard is not a serial
+        ["--serial", "short"],
+    ],
 )
 def test_bad_arguments_are_refused_before_connecting(
-    extra: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    extra: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("PFOS_ACCESS_CODE", CODE)
-    assert main(["validate", "--host", "127.0.0.1", "--serial", SERIAL, *extra]) == 2
+    assert main(["validate", "--host", "127.0.0.1", "--out", str(tmp_path), *extra]) == 2
     assert "error:" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_session_has_one_publish_call_and_it_is_the_status_request() -> None:

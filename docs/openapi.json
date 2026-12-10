@@ -3,7 +3,7 @@
  "info": {
   "title": "Print Farm OS",
   "description": "Local-first print farm management. All endpoints are under /api/v1.",
-  "version": "0.1.0"
+  "version": "0.2.0"
  },
  "paths": {
   "/api/v1/health": {
@@ -138,6 +138,74 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/notifications/test": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Test Notification",
+    "description": "Send one test message to the saved webhook, in the saved format.",
+    "operationId": "test_notification_api_v1_notifications_test_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Test Notification Api V1 Notifications Test Post"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/backup": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Download Backup",
+    "description": "A zip with a consistent database snapshot, the uploaded files and the pinned\ncertificate fingerprints. Printer access codes are not included.",
+    "operationId": "download_backup_api_v1_backup_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/backups": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "List Backups",
+    "description": "Database snapshots written automatically before schema migrations.",
+    "operationId": "list_backups_api_v1_backups_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response List Backups Api V1 Backups Get"
         }
        }
       }
@@ -378,6 +446,61 @@
          "type": "object",
          "additionalProperties": true,
          "title": "Response Printer Command Api V1 Printers  Printer Id  Command Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/printers/{printer_id}/bed-clear": {
+   "post": {
+    "tags": [
+     "printers"
+    ],
+    "summary": "Bed Clear",
+    "description": "Confirm that the finished plate was removed (``clear: false`` undoes it).\n\nPrinters report \"finished\" until their next print and cannot tell that the bed is empty,\nso an operator says so; the planner and the task board use it.",
+    "operationId": "bed_clear_api_v1_printers__printer_id__bed_clear_post",
+    "parameters": [
+     {
+      "name": "printer_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Printer Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BedClearBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Bed Clear Api V1 Printers  Printer Id  Bed Clear Post"
         }
        }
       }
@@ -638,6 +761,47 @@
     ],
     "summary": "Download File",
     "operationId": "download_file_api_v1_files__file_id__download_get",
+    "parameters": [
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "File Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/files/{file_id}/thumbnail": {
+   "get": {
+    "tags": [
+     "files"
+    ],
+    "summary": "File Thumbnail",
+    "description": "The plate preview the slicer stored in the file, as PNG.",
+    "operationId": "file_thumbnail_api_v1_files__file_id__thumbnail_get",
     "parameters": [
      {
       "name": "file_id",
@@ -976,6 +1140,30 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tasks": {
+   "get": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "Operator Tasks",
+    "description": "The operator's work list: plates to clear, prints to start, printers needing attention.",
+    "operationId": "operator_tasks_api_v1_tasks_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Operator Tasks Api V1 Tasks Get"
         }
        }
       }
@@ -1484,6 +1672,224 @@
     }
    }
   },
+  "/api/v1/products": {
+   "get": {
+    "tags": [
+     "products"
+    ],
+    "summary": "List Products",
+    "operationId": "list_products_api_v1_products_get",
+    "parameters": [
+     {
+      "name": "include_inactive",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Include Inactive"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "title": "Response List Products Api V1 Products Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "products"
+    ],
+    "summary": "Create Product",
+    "operationId": "create_product_api_v1_products_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProductBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Product Api V1 Products Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/products/{product_id}": {
+   "get": {
+    "tags": [
+     "products"
+    ],
+    "summary": "Get Product",
+    "operationId": "get_product_api_v1_products__product_id__get",
+    "parameters": [
+     {
+      "name": "product_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Product Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Product Api V1 Products  Product Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "products"
+    ],
+    "summary": "Update Product",
+    "operationId": "update_product_api_v1_products__product_id__put",
+    "parameters": [
+     {
+      "name": "product_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Product Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProductBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Update Product Api V1 Products  Product Id  Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "products"
+    ],
+    "summary": "Delete Product",
+    "operationId": "delete_product_api_v1_products__product_id__delete",
+    "parameters": [
+     {
+      "name": "product_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Product Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/orders": {
    "get": {
     "tags": [
@@ -1552,6 +1958,48 @@
    }
   },
   "/api/v1/orders/{order_id}": {
+   "get": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Get Order",
+    "operationId": "get_order_api_v1_orders__order_id__get",
+    "parameters": [
+     {
+      "name": "order_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Order Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Order Api V1 Orders  Order Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
    "put": {
     "tags": [
      "orders"
@@ -1603,6 +2051,39 @@
       }
      }
     }
+   },
+   "delete": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Delete Order",
+    "operationId": "delete_order_api_v1_orders__order_id__delete",
+    "parameters": [
+     {
+      "name": "order_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Order Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/api/v1/orders/{order_id}/status": {
@@ -1642,6 +2123,94 @@
          "type": "object",
          "additionalProperties": true,
          "title": "Response Order Status Api V1 Orders  Order Id  Status Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/orders/{order_id}/release": {
+   "post": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Release Order",
+    "description": "Queue the plates of every product line that has none yet (plates = quantity divided by\nthe parts per plate, rounded up).",
+    "operationId": "release_order_api_v1_orders__order_id__release_post",
+    "parameters": [
+     {
+      "name": "order_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Order Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Release Order Api V1 Orders  Order Id  Release Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/orders/{order_id}/quote.html": {
+   "get": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Order Document",
+    "description": "A printable quote (while the order is a quote) or order confirmation.",
+    "operationId": "order_document_api_v1_orders__order_id__quote_html_get",
+    "parameters": [
+     {
+      "name": "order_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Order Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
         }
        }
       }
@@ -2212,6 +2781,63 @@
      }
     }
    }
+  },
+  "/api/v1/printers/{printer_id}/diagnostics": {
+   "get": {
+    "tags": [
+     "printers"
+    ],
+    "summary": "Printer Diagnostics",
+    "description": "A redacted snapshot of one printer's connection, safe to attach to a public issue.\n\nHolds the parsed status, the last merged raw report and which mapped fields the printer\nsends. The serial, addresses, ids and anything secret are replaced before the response is\nbuilt; names of prints, files and the printer are placeholders unless ``keep_names`` is set.",
+    "operationId": "printer_diagnostics_api_v1_printers__printer_id__diagnostics_get",
+    "parameters": [
+     {
+      "name": "printer_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Printer Id"
+      }
+     },
+     {
+      "name": "keep_names",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "keep print, file and printer names instead of placeholders",
+       "default": false,
+       "title": "Keep Names"
+      },
+      "description": "keep print, file and printer names instead of placeholders"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Printer Diagnostics Api V1 Printers  Printer Id  Diagnostics Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -2276,6 +2902,18 @@
     "additionalProperties": false,
     "type": "object",
     "title": "AssignBody"
+   },
+   "BedClearBody": {
+    "properties": {
+     "clear": {
+      "type": "boolean",
+      "title": "Clear",
+      "default": true
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "BedClearBody"
    },
    "Body_upload_file_api_v1_files_post": {
     "properties": {
@@ -2444,6 +3082,13 @@
       "type": "string",
       "title": "Notes",
       "default": ""
+     },
+     "parts_per_plate": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Parts Per Plate",
+      "description": "sellable parts one plate yields",
+      "default": 1
      }
     },
     "additionalProperties": false,
@@ -2523,12 +3168,69 @@
         "type": "null"
        }
       ],
-      "title": "Price"
+      "title": "Price",
+      "description": "agreed net total; omit to use the sum of the lines"
      },
      "notes": {
       "type": "string",
       "title": "Notes",
       "default": ""
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "quote",
+         "open"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status",
+      "description": "read when the order is created; default open"
+     },
+     "tax_pct": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 100.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tax Pct"
+     },
+     "valid_until": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Valid Until"
+     },
+     "lines": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/OrderLineBody"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lines",
+      "description": "omit to leave the lines alone; a list replaces them"
      }
     },
     "additionalProperties": false,
@@ -2538,11 +3240,66 @@
     ],
     "title": "OrderBody"
    },
+   "OrderLineBody": {
+    "properties": {
+     "id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Id",
+      "description": "send it back to keep an existing line"
+     },
+     "product_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Product Id"
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 255,
+      "title": "Description",
+      "default": ""
+     },
+     "quantity": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Quantity",
+      "default": 1
+     },
+     "unit_price": {
+      "anyOf": [
+       {
+        "type": "number",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unit Price"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "OrderLineBody"
+   },
    "OrderStatusBody": {
     "properties": {
      "status": {
       "type": "string",
       "enum": [
+       "quote",
        "open",
        "in_production",
        "ready",
@@ -2687,6 +3444,120 @@
      "model_key"
     ],
     "title": "PrinterBody"
+   },
+   "ProductBody": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "sku": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 48
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sku"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description",
+      "default": ""
+     },
+     "file_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Id"
+     },
+     "parts_per_plate": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Parts Per Plate",
+      "description": "sellable parts one plate yields",
+      "default": 1
+     },
+     "print_time_min": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Print Time Min",
+      "description": "per plate; overrides the file"
+     },
+     "filament_g": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filament G",
+      "description": "per plate; overrides the file"
+     },
+     "materials": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Materials",
+      "default": []
+     },
+     "printer_models": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Printer Models",
+      "default": []
+     },
+     "unit_price": {
+      "anyOf": [
+       {
+        "type": "number",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unit Price",
+      "description": "net price of one part"
+     },
+     "active": {
+      "type": "boolean",
+      "title": "Active",
+      "default": true
+     },
+     "notes": {
+      "type": "string",
+      "title": "Notes",
+      "default": ""
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "ProductBody"
    },
    "RunBody": {
     "properties": {

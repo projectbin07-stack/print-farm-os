@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..db.models import Printer
-from ..diagnostics.redact import Redactor
+from ..diagnostics.redact import RedactionError, Redactor
 from ..diagnostics.snapshot import printer_snapshot
 from ..secrets import SecretStoreError, printer_secret_key
 from ..services import NotFound
@@ -50,11 +50,14 @@ def printer_diagnostics(
         if code:
             secrets.append(code)
     redactor = Redactor(serial=serial, host=host, secrets=secrets, keep_names=keep_names)
-    return printer_snapshot(
-        printer=info,
-        status=st.hub.status(printer_id),
-        connection=st.hub.connection(printer_id),
-        signing_required=st.hub.signing_required(printer_id),
-        certificate_pinned=bool(serial) and st.trust.pinned(serial) is not None,
-        redactor=redactor,
-    )
+    try:
+        return printer_snapshot(
+            printer=info,
+            status=st.hub.status(printer_id),
+            connection=st.hub.connection(printer_id),
+            signing_required=st.hub.signing_required(printer_id),
+            certificate_pinned=bool(serial) and st.trust.pinned(serial) is not None,
+            redactor=redactor,
+        )
+    except RedactionError as exc:  # names what was found, never the value
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

@@ -176,28 +176,28 @@ export function DashboardPage() {
         </section>
 
         <div className="stack">
-        <TodoPanel reloadPrinters={reload} />
-        <aside className="card" aria-label="Recent events">
-          <div className="card-head">
-            <h3>Recent events</h3>
-            <Link to="/events" className="small">
-              All events
-            </Link>
-          </div>
-          <div className="card-body flush" style={{ maxHeight: 480, overflowY: 'auto' }}>
-            {recent.data === undefined && !recent.error ? (
-              <div className="stack" style={{ padding: 16 }}>
-                {Array.from({ length: 6 }, (_, i) => (
-                  <Skeleton key={i} height={28} />
-                ))}
-              </div>
-            ) : events.length === 0 ? (
-              <Empty compact title="No events yet">Printer activity, finished prints and alerts appear here.</Empty>
-            ) : (
-              <EventList events={events} printerNames={names} />
-            )}
-          </div>
-        </aside>
+          <TodoPanel reloadPrinters={reload} />
+          <aside className="card" aria-label="Recent events">
+            <div className="card-head">
+              <h3>Recent events</h3>
+              <Link to="/events" className="small">
+                All events
+              </Link>
+            </div>
+            <div className="card-body flush" style={{ maxHeight: 480, overflowY: 'auto' }}>
+              {recent.data === undefined && !recent.error ? (
+                <div className="stack" style={{ padding: 16 }}>
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <Skeleton key={i} height={28} />
+                  ))}
+                </div>
+              ) : events.length === 0 ? (
+                <Empty compact title="No events yet">Printer activity, finished prints and alerts appear here.</Empty>
+              ) : (
+                <EventList events={events} printerNames={names} />
+              )}
+            </div>
+          </aside>
         </div>
       </div>
     </div>

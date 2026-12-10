@@ -4,6 +4,89 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-10
+
+The production workflow, from quote to shipped order, and the tools to validate the printer
+integration on real hardware. The Bambu Lab LAN integration is **still not validated on real
+printers**: this release adds a read-only check that makes doing so safe
+([docs/hardware-validation.md](docs/hardware-validation.md)).
+
+### Added
+
+- **To do: the operator's work list.** One page (and a panel on the dashboard) that says what to
+  do next, most urgent first: printers that need attention, plates to clear, the next print for
+  each free printer with the spools to load and where suitable spools are, maintenance that is
+  due, and queued jobs no printer can take, with the reasons. It follows the live printer states
+  and a fast plan of the queue. API: `GET /tasks`.
+- **Plate-clear confirmation.** A printer reports "finished" until its next print and cannot
+  tell that the plate was taken off, so an operator confirms it with one click. The planner
+  books a plate change on beds that are not clear, and the next print for that printer is shown
+  as waiting for the plate. API: `POST /printers/{id}/bed-clear`.
+- **Products.** A catalogue of what the farm sells: a sliced file or typed-in plate figures,
+  parts per plate and a price per part. Each product shows what one part costs to make, the
+  price that would reach the target margin, and the margin at the current price.
+- **Costing engine.** One calculation used by products, orders and analytics: material at the
+  average purchase price of the farm's own spools of that material, electricity from the
+  measured wattage, machine time, labour for the plate change and a failure allowance. A cost
+  is shown as unknown, with what is missing, rather than guessed.
+- **Quotes and order lines.**
+  - an order has lines: a product and a quantity, or a free-text charge;
+  - it can start as a quote, with a validity date, and become an order when accepted;
+  - totals with an optional agreed price (shown as a discount or adjustment) and tax, with the
+    rate fixed when the order is written;
+  - a printable quote or order confirmation (`GET /orders/{id}/quote.html`) that carries the
+    business name and terms from the settings and never shows costs, margins or notes;
+  - **release to production** queues the plates of every product line (quantity over parts per
+    plate, rounded up), and progress is then counted in parts as well as plates;
+  - estimated cost and margin before production, and the actual cost of the prints recorded so
+    far;
+  - cancelling an order takes its plates out of the queue; orders can be deleted.
+- **Hardware validation kit.**
+  - `print-farm-os validate` checks one real printer without changing anything on it: TCP, TLS
+    and the certificate, the MQTT sign-in, and whether the app's own parser understands what the
+    printer sends. The only message it sends is the status request the app also sends. It
+    writes a redacted zip (report, capture, parsed status) that can be shared.
+  - `print-farm-os replay` serves such a capture as a simulated printer, so a real printer's
+    telemetry can be replayed through the app and turned into a regression test.
+  - **Download diagnostics** on a printer's page (`GET /printers/{id}/diagnostics`) gives a
+    redacted snapshot of its connection from a running app.
+  - The access code is read from a hidden prompt or `PFOS_ACCESS_CODE`, never from the command
+    line, and is never written anywhere.
+- **Backups.** `print-farm-os backup` and **Settings → Backup** write a zip of the database,
+  the uploaded files and the TLS pins (never access codes, the API token or logs).
+  `print-farm-os restore` checks an archive before touching anything and moves the current data
+  aside instead of deleting it. A snapshot is taken automatically before every database upgrade.
+- **Notification formats.** Webhooks can be sent as Discord, Slack or ntfy messages as well as
+  JSON, with a minimum level, a list of event kinds that are always sent, and a test button.
+- **Plate previews.** The preview image a slicer stores in a `.3mf` or `.gcode` is shown in the
+  file list, the queue, the work list and the catalogue.
+- **Settings** for costing (failure allowance, target margin), tax, and the business name,
+  details and terms printed on quotes.
+- **One server per data directory.** Starting the app twice opens the running one instead of a
+  second process on the same database.
+- **Demo.** A simulated operator does what the work list says: it clears finished plates after
+  a while (at once when you confirm them in the app) and starts the planned print on each free
+  printer. The demo database has a catalogue, two orders in production and a quote, and new
+  orders arrive when the queue runs dry.
+
+### Changed
+
+- **Material cost in analytics and the runs CSV** uses the farm's own spool prices for each
+  material instead of the single default price per kg. Figures for past periods can differ from
+  those 0.1.0 showed.
+- **Orders API.** Responses now carry `lines`, `totals`, `costing` and parts progress, and the
+  status `quote` exists. Requests that worked with 0.1.0 still work.
+- **Database schema revision 0002.** An existing database is upgraded at the first start after
+  a snapshot is written to `backups/`. There is no downgrade: to go back, restore the snapshot.
+  Printers that have recorded prints start as "plate on the bed" until it is confirmed once.
+- The demo's jobs are named after its products. An existing demo database is brought up to
+  date at the next start; `print-farm-os demo --reset` starts a fresh one.
+
+### Fixed
+
+- A job that was cancelled while one of its copies was printing went back to "queued" when
+  that copy finished. It now stays cancelled, and the finished copy still counts.
+
 ## [0.1.0] - 2026-12-09
 
 First release. The Bambu Lab LAN integration has been tested against the bundled simulator only,
@@ -63,4 +146,5 @@ First release. The Bambu Lab LAN integration has been tested against the bundled
 - **Packaging:** a wheel, and a portable Windows build (PyInstaller). Each is smoke-tested in CI
   by installing it, migrating, serving and analysing uploads.
 
+[0.2.0]: https://github.com/projectbin07-stack/print-farm-os/releases/tag/v0.2.0
 [0.1.0]: https://github.com/projectbin07-stack/print-farm-os/releases/tag/v0.1.0

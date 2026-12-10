@@ -138,15 +138,18 @@ def delete(s: Session, secrets: SecretStore, printer_id: int) -> None:
     s.delete(p)
 
 
-def set_bed_clear(s: Session, printer_id: int, clear: bool) -> Printer:
+def set_bed_clear(s: Session, printer_id: int, clear: bool, by: str = "") -> Printer:
     """Record that an operator removed the plate (or, to undo, that one is on the bed)."""
     p = get(s, printer_id)
     if p.bed_clear != clear:
         p.bed_clear = clear
+        who = f" by {by}" if by else ""
         events.record(
             s,
             "printer.bed_cleared" if clear else "printer.bed_occupied",
-            f"Plate cleared on {p.name}" if clear else f"Plate marked as on the bed of {p.name}",
+            f"Plate cleared on {p.name}{who}"
+            if clear
+            else f"Plate marked as on the bed of {p.name}{who}",
             printer_id=p.id,
         )
     return p

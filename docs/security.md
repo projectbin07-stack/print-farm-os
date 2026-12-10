@@ -46,6 +46,44 @@ Print Farm OS controls physical machines that heat to 300 °C, so its defaults a
 - The size limit is 512 MB, and only `.gcode`, `.3mf` and `.stl` files are accepted.
 - Files are parsed, never executed. G-code is analysed by gcode-insight and meshes are checked
   by stl-doctor.
+- Plate previews are taken from the file only when they are PNG images of at most 4 MB, and are
+  served as `image/png`. Nothing else from inside an upload is ever served.
+
+## Backups and restore
+
+- A backup (`print-farm-os backup`, or **Settings → Backup**) is a zip of a consistent database
+  snapshot, the uploaded files and the TLS pins. It holds your customers, orders and prices, so
+  keep it as you would keep your books. It is not encrypted.
+- A backup never contains printer access codes (they stay in the OS credential store), the API
+  token or logs. After restoring on another PC, enter the access codes again.
+- `print-farm-os restore` refuses archives with unexpected entries, absolute paths or `..`,
+  archives made by another application, and backups from a newer version. It checks the
+  database's integrity before touching anything, and moves the current data aside
+  (`before-restore-<time>`) instead of deleting it.
+- Before every database upgrade a snapshot is written to `<data dir>/backups` automatically.
+- One server runs per data directory. A second start is refused and told where the first one is
+  running, so two processes never write the same database.
+
+## Diagnostics and validation reports
+
+- `print-farm-os validate` and `GET /api/v1/printers/{id}/diagnostics` redact before anything is
+  written: the serial, the address, the access code, other serials, network names and addresses,
+  account identifiers, and (unless asked otherwise) print and file names. The written files are
+  searched once more for the serial, the address and the access code, and nothing is written if
+  one is found. The rules and their limits are listed in
+  [hardware-validation.md](hardware-validation.md): read a report before sharing it.
+- `validate` takes the access code from a prompt or the `PFOS_ACCESS_CODE` environment variable,
+  never from a command-line option, and does not store it.
+- `validate` only reads: it sends the same single status request the app sends on connecting,
+  and a test asserts that its capture code contains no other publish.
+
+## Notifications and documents
+
+- A webhook is a URL you choose; events are sent only there. Messages contain event text such as
+  printer and job names. For a public service such as ntfy.sh, pick a topic name that cannot be
+  guessed, because anyone who knows the topic can read it.
+- Quotes and order confirmations are self-contained HTML without scripts. Every value in them is
+  escaped. Costs, margins and internal notes are never included.
 
 ## Reporting a vulnerability
 

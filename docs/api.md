@@ -14,13 +14,14 @@ interactive reference is at <http://127.0.0.1:8787/api/docs>. The OpenAPI docume
 
 | Area | Endpoints |
 |---|---|
-| System | `GET /health`, `GET /registry/printers`, `GET /registry/materials`, `GET/PUT /settings` |
-| Printers | `GET/POST /printers`, `GET/PUT/DELETE /printers/{id}`, `POST /printers/{id}/command` (`pause`/`resume`/`stop`), `DELETE /printers/{id}/trust`, `POST /discovery?seconds=6` |
-| Files | `GET/POST /files` (multipart field `upload`), `GET/DELETE /files/{id}`, `GET /files/{id}/download`, `POST /files/{id}/reanalyze` |
-| Jobs | `GET/POST /jobs`, `GET/PUT/DELETE /jobs/{id}`, `POST /jobs/{id}/cancel`, `POST /plan` |
+| System | `GET /health`, `GET /registry/printers`, `GET /registry/materials`, `GET/PUT /settings`, `POST /notifications/test`, `GET /backup` (a zip), `GET /backups` |
+| Printers | `GET/POST /printers`, `GET/PUT/DELETE /printers/{id}`, `POST /printers/{id}/command` (`pause`/`resume`/`stop`), `POST /printers/{id}/bed-clear`, `GET /printers/{id}/diagnostics`, `DELETE /printers/{id}/trust`, `POST /discovery?seconds=6` |
+| Files | `GET/POST /files` (multipart field `upload`), `GET/DELETE /files/{id}`, `GET /files/{id}/download`, `GET /files/{id}/thumbnail`, `POST /files/{id}/reanalyze` |
+| Jobs | `GET/POST /jobs`, `GET/PUT/DELETE /jobs/{id}`, `POST /jobs/{id}/cancel`, `POST /plan`, `GET /tasks` |
 | Runs | `GET/POST /runs`, `PATCH /runs/{id}` (correct an outcome, failure reason or filament) |
 | Inventory | `GET/POST /spools`, `PUT /spools/{id}`, `POST /spools/{id}/assign`, `POST /spools/{id}/archive`, `GET /inventory/stock` |
-| Orders | `GET/POST /orders`, `PUT /orders/{id}`, `POST /orders/{id}/status` |
+| Products | `GET/POST /products`, `GET/PUT/DELETE /products/{id}` |
+| Orders | `GET/POST /orders`, `GET/PUT/DELETE /orders/{id}`, `POST /orders/{id}/status`, `POST /orders/{id}/release`, `GET /orders/{id}/quote.html` |
 | Maintenance | `GET /maintenance`, `POST /maintenance/tasks`, `POST /maintenance/tasks/{id}/complete`, `DELETE /maintenance/tasks/{id}`, `GET/POST /maintenance/logs` |
 | Events | `GET /events`, `POST /events/acknowledge` |
 | Analytics | `GET /analytics?days=30`, `GET /reports/runs.csv?days=30`, `GET /reports/summary.html?days=30` |
@@ -57,6 +58,105 @@ The plan lists `assignments` (printer, job, copy, setup/start/end times, materia
 `busy_until` for printers that are printing, `unscheduled` jobs with each printer's reasons,
 `skipped` jobs (for example a job with no material), `notes` and `metrics`.
 
+## The operator's work list: `GET /tasks`
+
+What a person at the farm should do next, most urgent first. It is computed from the live
+printer states, the bed states and a fast plan of the queue, so it is always current.
+
+| `kind` | Meaning | `action` |
+|---|---|---|
+| `attention` | A printer needs someone: it is offline, refused the access code, presented a different certificate, or its print failed or paused with an error | open the printer |
+| `clear_plate` | A finished print is still on the bed | `{"type": "bed_clear", "printer_id": N}`: call `POST /printers/N/bed-clear` |
+| `start_print` | The plan's next print for a free printer, with the spools to load (`load`: each spool, whether it is loaded, and stock spools that would do) | open the queue |
+| `maintenance` | A maintenance task is due | open maintenance |
+| `unscheduled` | A queued job that no printer can take, with the reasons | open the queue |
+
+A `start_print` task carries `blocked_by: "clear_plate:N"` while the plate of the previous print
+is still on that bed. `summary` counts the tasks by kind.
+
+**Bed state.** A printer reports "finished" until its next print starts and cannot tell whether
+the plate was taken off. Print Farm OS therefore keeps `bed_clear` on each printer: false from
+the moment a recorded print starts, true again when someone confirms it:
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/api/v1/printers/1/bed-clear \
+  -H 'content-type: application/json' -d '{"clear": true}'
+```
+
+The planner books a plate change before the next print on a bed that is not clear.
+
+## Products, quotes and orders
+
+A **product** is something the farm sells: a sliced file (or a print time and filament weight
+typed in), how many sellable parts one plate yields, and a price per part. The response adds what
+the plate takes (`plate`), what one part costs to make (`cost`, with material, electricity,
+machine, labour and failure allowance), the price that would leave the farm's target margin
+(`suggested_price`) and the margin at the current price (`margin_pct`).
+
+Costs use the farm's own figures only: the average purchase price of its spools of that material,
+the measured printer wattage, the machine and labour rates from the settings. When a figure is
+missing, `cost.total` is `null` and `cost.missing` says what is missing. Nothing is guessed.
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/api/v1/products -H 'content-type: application/json' -d '{
+  "name": "Cable clip", "sku": "CLIP-06", "file_id": 1, "parts_per_plate": 24, "unit_price": 0.25
+}'
+```
+
+An **order** has lines: a product and a quantity, or a free-text charge with a price. Create it
+with `"status": "quote"` to make a quote; `GET /orders/{id}/quote.html` is the printable document
+(a quote while it is a quote, an order confirmation afterwards). Internal figures (costs, margins
+and notes) never appear on it.
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/api/v1/orders -H 'content-type: application/json' -d '{
+  "reference": "Q-2087", "status": "quote", "customer_name": "Sample Makers Co.",
+  "lines": [
+    {"product_id": 1, "quantity": 240},
+    {"description": "Design adjustment", "quantity": 1, "unit_price": 25}
+  ]
+}'
+# the customer accepts: make it an order, then queue its plates
+curl -s -X POST http://127.0.0.1:8787/api/v1/orders/1/status \
+  -H 'content-type: application/json' -d '{"status": "open"}'
+curl -s -X POST http://127.0.0.1:8787/api/v1/orders/1/release
+```
+
+`release` queues one job per product line with `copies` = quantity divided by the parts per
+plate, rounded up (240 clips at 24 per plate: 10 plates). From then on the order follows its
+jobs: `in_production` when the first plate starts, `ready` when every plate is done.
+
+The order response includes:
+
+- `lines`: per line `amount`, `plates`, `plates_done`, `parts_done`, `released`, `unit_cost`,
+  `cost`;
+- `totals`: `lines_net`, `adjustment` (when an agreed total `price` overrides the lines), `net`,
+  `tax_pct`, `tax_label`, `tax`, `gross`, and `priced` (false while a line has no price);
+- `costing`: `estimated_cost`, `estimated_margin_pct`, whether the estimate is `complete`, and
+  `actual_cost` over `actual_runs` recorded prints so far;
+- `progress`: jobs, plates (`copies`, `copies_done`) and `parts`, `parts_done`;
+- `releasable`: true when a product line has no jobs yet.
+
+The tax rate is copied from the settings when the order is created, so changing the farm's rate
+later does not reprice existing orders. Lines that are in production cannot change product or
+quantity (409); change or cancel their jobs in the queue first. Cancelling an order cancels its
+queued jobs. A product that is on an order cannot be deleted (409): deactivate it instead.
+
+## Backups
+
+`GET /backup` returns a zip of the database (a consistent snapshot), the uploaded files and the
+TLS pins. It never contains printer access codes (they are in the OS credential store), the API
+token or logs. `GET /backups` lists the automatic snapshots taken before each database upgrade.
+Restoring is a command, because the server must not be running:
+`print-farm-os restore backup.zip`.
+
+## Notifications
+
+`PUT /settings` with `webhook_url`, `webhook_format` (`json`, `discord`, `slack`, `ntfy`),
+`notify_min_level` (`info`, `warning`, `error`) and `notify_kinds` (event kinds, or prefixes such
+as `print.`, sent whatever their level). `POST /notifications/test` sends one test message with
+the saved settings and returns `{"ok", "status", "error", "format"}`.
+
 ## Live updates: `WS /api/v1/ws`
 
 The first message is a snapshot: `{"type": "snapshot", "statuses": [PrinterStatus, ...]}`. After
@@ -67,6 +167,7 @@ that the server sends:
 | `status` | `status`: a full `PrinterStatus` for one printer |
 | `event` | `event`: `{id, ts, level, kind, printer_id, message}` |
 | `printer.removed` | `printer_id` |
+| `printer.changed` | `printer_id`: the printer's record changed (for example its bed state); fetch it again |
 
 `PrinterStatus` fields: `printer_id`, `link` (`online`, `connecting`, `offline`, `auth_failed`,
 `untrusted`, `disabled`), `link_detail`, `activity` (`idle`, `preparing`, `printing`, `paused`,
@@ -78,5 +179,6 @@ that the server sends:
 printer has not reported is `null`.
 
 Event kinds: `printer.online|offline|auth_failed|untrusted|error|added|removed|trust_cleared`,
-`print.started|finished|failed|cancelled|paused|unknown`, `job.created|done|cancelled`,
-`spool.low`, `order.created|status`, `maintenance.done|overdue`, `file.uploaded`, `command.*`.
+`printer.bed_cleared|bed_occupied`, `print.started|finished|failed|cancelled|paused|unknown`,
+`job.created|done|cancelled`, `spool.low`, `order.created|status|released|deleted`,
+`maintenance.done|overdue`, `file.uploaded`, `command.*`, and `demo.*` in the demo only.

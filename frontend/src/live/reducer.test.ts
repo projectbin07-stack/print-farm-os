@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrinterStatus } from '../api/types';
-import { backoffMs, initialLiveState, liveReducer, MAX_EVENTS, parseMessage } from './reducer';
+import { backoffMs, changesPrinterRow, initialLiveState, liveReducer, MAX_EVENTS, parseMessage } from './reducer';
 
 const st = (id: number, over: Partial<PrinterStatus> = {}): PrinterStatus => ({
   printer_id: id, link: 'online', activity: 'idle', raw_state: null, task_name: null,
@@ -58,6 +58,29 @@ describe('liveReducer', () => {
     s = liveReducer(s, { type: 'message', message: { type: 'printer.changed', printer_id: 1 } });
     expect(s.printersSeq).toBe(before + 1);
     expect(s.statuses[1]).toBeDefined();
+  });
+
+  it('asks for a printer refetch after events that change a printer row', () => {
+    expect(changesPrinterRow('printer.added')).toBe(true);
+    expect(changesPrinterRow('print.started')).toBe(true);
+    expect(changesPrinterRow('print.finished')).toBe(true);
+    expect(changesPrinterRow('printer.bed_cleared')).toBe(true);
+    expect(changesPrinterRow('printer.bed_occupied')).toBe(true);
+    expect(changesPrinterRow('printer.online')).toBe(false);
+    expect(changesPrinterRow('job.created')).toBe(false);
+    expect(changesPrinterRow('printing.note')).toBe(false);
+
+    const ev = (id: number, kind: string) => ({
+      type: 'message' as const,
+      message: { type: 'event' as const, event: { id, ts: null, level: 'info', kind, printer_id: 1, message: kind } },
+    });
+    let s = liveReducer(initialLiveState, ev(1, 'job.created'));
+    expect(s.printersSeq).toBe(0);
+    // the server marks the bed as occupied when a print starts: the row is stale until refetched
+    s = liveReducer(s, ev(2, 'print.started'));
+    expect(s.printersSeq).toBe(1);
+    s = liveReducer(s, ev(3, 'print.finished'));
+    expect(s.printersSeq).toBe(2);
   });
 
   it('removes printers', () => {

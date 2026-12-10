@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import getpass
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from typing import Any
 from .. import __version__
 
 ACCESS_CODE_ENV = "PFOS_ACCESS_CODE"
+_SERIAL = re.compile(r"^[A-Za-z0-9]{6,32}$")
 
 
 def _say(text: str = "", *, error: bool = False) -> None:
@@ -57,8 +59,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if not 1 <= args.port <= 65535:
         _say("error: --port must be between 1 and 65535", error=True)
         return 2
-    if not args.host.strip() or not args.serial.strip():
-        _say("error: --host and --serial must not be empty", error=True)
+    if not args.host.strip():
+        _say("error: --host must not be empty", error=True)
+        return 2
+    if not _SERIAL.match(args.serial.strip()):
+        # The serial becomes part of an MQTT topic; the app applies the same rule.
+        _say("error: --serial must be 6-32 letters and digits", error=True)
         return 2
     code = read_access_code()
     if not code:
@@ -108,7 +114,13 @@ def cmd_validate(args: argparse.Namespace) -> int:
         f"Result: {verdict(report)} "
         f"({s['passed']} passed, {s['warnings']} warnings, {s['failed']} failed)"
     )
-    _say(f"Report: {outcome.zip_path}")
+    if outcome.zip_path is not None:
+        _say(f"Report: {outcome.zip_path}")
+    else:
+        _say(
+            "No report was written: the printer was not reached. Check that it is switched on, "
+            "on this network, and that the address and port are right."
+        )
     return outcome.exit_code
 
 

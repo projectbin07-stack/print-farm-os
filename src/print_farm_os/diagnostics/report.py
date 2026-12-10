@@ -260,7 +260,10 @@ def build_checks(session: Session, a: Analysis, serial: str, seconds: float) -> 
             f"{a.messages} messages in {listened} ({rate}): {a.full} full, {a.delta} partial"
             + (f"; kinds: {kinds}" if kinds else ""),
         )
-    marker = "yes: this target marks its reports as simulated" if a.simulated else "no"
+    if a.simulated:
+        marker = "yes: this target marks its reports as simulated"
+    else:
+        marker = "no" if a.messages else "unknown: no report was received"
     if a.replay:
         marker = "yes: this target is replaying a recorded capture"
     add("simulated", "Simulator marker", INFO, marker)
@@ -432,11 +435,13 @@ def render_markdown(report: dict[str, Any]) -> str:
             "- **SIMULATED TARGET.** The target marked its reports as simulated. "
             "This is not hardware validation."
         )
-    else:
+    elif report["messages"]["count"]:
         lines.append(
             "- The target did not mark its reports as simulated (the bundled simulator and "
             "replays always do)."
         )
+    else:
+        lines.append("- No report was received, so whether the target is a simulator is not known.")
     kept = "kept" if report["redaction"]["names_kept"] else "replaced with placeholders"
     lines += [
         f"- Redaction: serial, addresses, ids and secrets are removed; print and file names "
@@ -504,9 +509,9 @@ def _dump(obj: Any, indent: int | None = None) -> str:
     return json.dumps(obj, ensure_ascii=False, indent=indent, default=str)
 
 
-def capture_lines(session: Session, redactor: Redactor) -> list[str]:
-    """The capture, redacted, as JSON lines."""
-    lines: list[str] = []
+def capture_entries(session: Session, redactor: Redactor) -> list[dict[str, Any]]:
+    """The capture, redacted: one ``{"t", "topic", "payload"}`` object per message received."""
+    entries: list[dict[str, Any]] = []
     for t, topic, payload in session.frames:
         decoded = protocol.decode(payload)
         entry: dict[str, Any] = {"t": round(t, 3), "topic": redactor.topic(topic)}
@@ -515,8 +520,8 @@ def capture_lines(session: Session, redactor: Redactor) -> list[str]:
             entry["bytes"] = len(payload)
         else:
             entry["payload"] = redactor.payload(decoded)
-        lines.append(json.dumps(entry, ensure_ascii=False, separators=(",", ":"), default=str))
-    return lines
+        entries.append(entry)
+    return entries
 
 
 _SAFE_MODEL = re.compile(r"[^a-z0-9\-]+")
@@ -528,18 +533,32 @@ def bundle_name(model: str | None, started_at: datetime) -> str:
     return f"pfos-validation-{key}-{stamp}.zip"
 
 
-def write_bundle(
-    out_dir: Path,
-    name: str,
-    members: dict[str, str],
-    redactor: Redactor,
-) -> Path:
-    """Write the zip. Every member is scrubbed once more and checked before anything is written."""
-    data: dict[str, bytes] = {}
-    for member, text in members.items():
-        encoded = redactor.scrub_literals(text).encode("utf-8")
-        redactor.check_clean(encoded, member)
-        data[member] = encoded
+def bundle_members(
+    report: dict[str, Any], entries: list[dict[str, Any]], markdown: str, redactor: Redactor
+) -> dict[str, bytes]:
+    """The files of the zip as bytes. Raises ``RedactionError`` instead of returning a leak.
+
+    The raw bytes of every member are searched for the serial, the host and the access code
+    after redaction; if one is found, nothing is returned and so nothing is written.
+    """
+    texts = {
+        "report.md": redactor.scrub_literals(markdown),
+        "report.json": _dump(report, indent=2) + "\n",
+        "status.json": _dump(report.get("status"), indent=2) + "\n",
+        "capture.jsonl": "".join(
+            json.dumps(e, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
+            for e in entries
+        ),
+    }
+    members: dict[str, bytes] = {}
+    for member, text in texts.items():
+        data = text.encode("utf-8")
+        redactor.check_clean(data, member)
+        members[member] = data
+    return members
+
+
+def write_bundle(out_dir: Path, name: str, members: dict[str, bytes]) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / name
     n = 2
@@ -548,8 +567,8 @@ def write_bundle(
         n += 1
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for member, encoded in data.items():
-            z.writestr(member, encoded)
+        for member, data in members.items():
+            z.writestr(member, data)
     path.write_bytes(buf.getvalue())
     return path
 
@@ -570,7 +589,9 @@ def validate(
     """Run the read-only check against one printer and write the redacted bundle.
 
     Returns the exit code (0 no failed check, 1 failed checks, 2 the session could not be
-    completed), the report and the path of the zip.
+    completed), the report and the path of the zip. No zip is written when the printer could
+    not be reached at all. Raises ``RedactionError`` rather than write a file that still holds
+    the serial, the address or the access code.
     """
     session = run_session(
         host=host,
@@ -586,16 +607,16 @@ def validate(
     report, code = build_report(
         session, analysis, serial=serial, port=port, model=model, seconds=seconds, redactor=redactor
     )
-    lines = capture_lines(session, redactor)
+    entries = capture_entries(session, redactor)
     report["redaction"]["replaced"] = redactor.summary()
-    markdown = render_markdown(report)
-    members = {
-        "report.md": markdown,
-        "report.json": _dump(report, indent=2) + "\n",
-        "status.json": _dump(report["status"], indent=2) + "\n",
-        "capture.jsonl": "".join(line + "\n" for line in lines),
-    }
-    path = write_bundle(
-        out_dir or Path.cwd(), bundle_name(model, session.started_at), members, redactor
-    )
+    # A last pass over everything that will be written: no key, string or number may still
+    # hold the serial, the address or the access code, whatever rule missed it.
+    report = redactor.scrub(report)
+    entries = [redactor.scrub(e) for e in entries]
+    markdown = redactor.scrub_literals(render_markdown(report))
+    if session.tcp_error:
+        # Nothing was learned about the printer, so there is nothing worth keeping or sharing.
+        return Outcome(code, report, None, markdown)
+    members = bundle_members(report, entries, markdown, redactor)
+    path = write_bundle(out_dir or Path.cwd(), bundle_name(model, session.started_at), members)
     return Outcome(code, report, path, markdown)

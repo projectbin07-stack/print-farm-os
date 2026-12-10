@@ -29,7 +29,9 @@ log = logging.getLogger(__name__)
 DEFAULT_SERIAL = "00REPLAY0000001"
 DEFAULT_ACCESS_CODE = "12345678"
 CAPTURE_MEMBER = "capture.jsonl"
-_SERIAL = re.compile(r"^[A-Za-z0-9_\-]{1,32}$")
+# The same rules the app applies to a printer's serial and access code, so the replay can be added.
+_SERIAL = re.compile(r"^[A-Za-z0-9]{6,32}$")
+_ACCESS = re.compile(r"^[A-Za-z0-9]{4,32}$")
 
 
 class CaptureError(ValueError):
@@ -64,14 +66,18 @@ def parse_capture(text: str, source: str = "capture") -> Capture:
             entry = json.loads(line)
         except json.JSONDecodeError as exc:
             raise CaptureError(f"{source} line {n} is not JSON: {exc.msg}") from exc
-        payload = entry.get("payload") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict):
+            skipped += 1  # a line of another shape
+            continue
+        # A line without a usable time is placed one second after the line before it.
+        t = entry.get("t")
+        last = float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else last + 1.0
+        payload = entry.get("payload")
         if isinstance(payload, str):
             payload = protocol.decode(payload.encode())
         if not isinstance(payload, dict):
-            skipped += 1  # an undecodable message, or a line of another shape
+            skipped += 1  # a message that was not a JSON object when it was captured
             continue
-        t = entry.get("t")
-        last = float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else last + 1.0
         frames.append(Frame(last, payload))
     if not frames:
         raise CaptureError(f"{source} holds no report messages")
@@ -130,7 +136,9 @@ class ReplayServer:
         reuse_certificate: bool = False,
     ) -> None:
         if not _SERIAL.match(serial):
-            raise CaptureError("serial must be 1-32 letters, digits, '-' or '_'")
+            raise CaptureError("serial must be 6-32 letters and digits")
+        if not _ACCESS.match(access_code):
+            raise CaptureError("access code must be 4-32 letters and digits")
         if speed <= 0:
             raise CaptureError("speed must be greater than 0")
         self.capture = capture

@@ -48,6 +48,15 @@ export type LiveAction =
 /** Event kinds that mean the printer list itself changed. */
 const PRINTER_SET_KINDS = new Set(['printer.added', 'printer.removed', 'printer.updated']);
 
+/**
+ * Does this event mean a printer row is now different? The list changing does, and so does a
+ * print starting or ending: the server marks the bed as occupied when a print starts and
+ * adds the print's hours when it ends, without a separate "printer.changed" message.
+ */
+export function changesPrinterRow(kind: string): boolean {
+  return PRINTER_SET_KINDS.has(kind) || kind.startsWith('print.') || kind.startsWith('printer.bed_');
+}
+
 export function liveReducer(state: LiveState, action: LiveAction): LiveState {
   switch (action.type) {
     case 'open':
@@ -108,7 +117,7 @@ function applyMessage(state: LiveState, msg: LiveMessage): LiveState {
         ...state,
         events,
         eventSeq: state.eventSeq + 1,
-        printersSeq: PRINTER_SET_KINDS.has(msg.event.kind) ? state.printersSeq + 1 : state.printersSeq,
+        printersSeq: changesPrinterRow(msg.event.kind) ? state.printersSeq + 1 : state.printersSeq,
         unacknowledged: state.unacknowledged == null ? null : state.unacknowledged + 1,
       };
     }

@@ -46,7 +46,7 @@ function blockedText(task: FarmTask, tasks: readonly FarmTask[]): string | null 
 
 function Spool({ need }: { need: SpoolNeed }) {
   return (
-    <li className="task-spool">
+    <li className="task-spool" data-load={need.loaded === false ? true : undefined}>
       <span className="task-spool-name">
         <Swatch color={need.color} label={spoolText(need.spool)} />
         <span>{need.material}</span>

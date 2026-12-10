@@ -15,7 +15,6 @@ import logging.handlers
 import sys
 import webbrowser
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -98,32 +97,12 @@ def _run_server(args: argparse.Namespace, settings: Settings, url: str) -> int:
     return 0
 
 
-DEMO_PRINTERS = [
-    # (name, registry model, serial, AMS units, failure rate)
-    ("P1S-1", "p1s", "01P00DEMO000001", 1, 0.0),
-    ("P1S-2", "p1s", "01P00DEMO000002", 2, 0.15),
-    ("A1-1", "a1", "03919DEMO000003", 1, 0.0),
-    ("A1-mini-1", "a1-mini", "0309DDEMO000004", 1, 0.1),
-]
-# Default simulator AMS palette (sim/printer.py): slot -> spool.
-DEMO_SLOTS = {"PLA:#161616": 0, "PLA:#FFFFFF": 1, "PETG:#0A6CFF": 2, "PLA:#F2754E": 3}
-DEMO_JOBS = [
-    # (name, minutes, layers, grams, copies, materials, due in hours)
-    ("cable-clip-x24", 95, 160, 38, 6, ["PLA:#161616"], 20),
-    ("enclosure-lid", 340, 410, 155, 2, ["PETG:#0A6CFF"], 36),
-    ("planter-small", 180, 300, 92, 3, ["PLA:#FFFFFF"], 48),
-    ("gear-set-m1", 70, 140, 24, 4, ["PLA:#F2754E"], None),
-    ("hinge-pair", 55, 110, 18, 5, ["PLA:#161616"], 30),
-]
-
-
 async def _demo(args: argparse.Namespace) -> None:
+    from . import demo
     from .api.app import create_app
     from .db import Database, migrate
     from .secrets import MemorySecretStore
-    from .services import events, inventory, printers
-    from .services import jobs as job_svc
-    from .sim import SimFarm, SimPrint, SimPrinter
+    from .sim import SimFarm
 
     data_dir = (
         Path(args.data_dir)
@@ -145,113 +124,33 @@ async def _demo(args: argparse.Namespace) -> None:
         for f in settings.trust_dir.glob("*.sha256"):
             f.unlink()
 
-    sims = [
-        SimPrinter(
-            serial=serial,
-            model=model,
-            name=name,
-            access_code=f"demo{n:04d}",
-            seed=n,
-            ams_units=ams,
-            failure_rate=fail,
-        )
-        for n, (name, model, serial, ams, fail) in enumerate(DEMO_PRINTERS, start=1)
-    ]
-    # Every simulated printer works through the demo jobs' names, so the recorder can match
-    # each running print to its job, as it does with prints sent from Bambu Studio.
-    # The queues loop, so the demo keeps printing however long it runs.
-    for i, sim in enumerate(sims):
-        sim.loop_queue = True
-        for k in range(len(DEMO_JOBS)):
-            name, minutes, layers, grams, *_ = DEMO_JOBS[(i + k) % len(DEMO_JOBS)]
-            # Print from the AMS slot holding the job's colour in the simulator's palette.
-            spool = DEMO_JOBS[(i + k) % len(DEMO_JOBS)][5][0].upper()
-            slot = DEMO_SLOTS.get(spool)
-            sim.queue.append(SimPrint(name, minutes, layers, grams, slot=slot))
+    sims = demo.make_printers()
     farm = SimFarm(sims, speed=args.speed, tick_s=1.0)
     await farm.start()
 
     secrets = MemorySecretStore()
     settings.ensure_dirs()
     db = Database(settings.db_url)
-    migrate(db)
+    migrate(db, backup_dir=settings.backup_dir)
     with db.session() as s:
-        existing = {p.serial: p for p in printers.list_all(s)}
-        for sim, (name, model, serial, ams, _f) in zip(sims, DEMO_PRINTERS, strict=False):
-            port = farm.handles[serial].port
-            if serial in existing:
-                p = existing[serial]
-                p.host, p.port = "127.0.0.1", port
-                secrets.set(f"printer/{p.id}/access-code", sim.access_code)
-                continue
-            printers.create(
-                s,
-                secrets,
-                printers.PrinterInput(
-                    name=name,
-                    model_key=model,
-                    connection_kind="bambu-lan",
-                    host="127.0.0.1",
-                    port=port,
-                    serial=serial,
-                    access_code=sim.access_code,
-                    ams_units=ams,
-                    notes="Simulated printer from `print-farm-os demo`.",
-                ),
-            )
-        if not existing:
-            now = datetime.now(timezone.utc)
-            for name, minutes, _l, grams, copies, mats, due in DEMO_JOBS:
-                job_svc.create(
-                    s,
-                    job_svc.JobInput(
-                        name=name,
-                        copies=copies,
-                        print_time_min=minutes,
-                        filament_g=float(grams),
-                        materials=mats,
-                        due_at=now + timedelta(hours=due) if due else None,
-                    ),
-                )
-            for mat, hexc, cname, grams in [
-                ("PLA", "#161616", "Black", 820),
-                ("PLA", "#FFFFFF", "White", 640),
-                ("PETG", "#0A6CFF", "Blue", 910),
-                ("PLA", "#F2754E", "Orange", 130),
-                ("PETG", "#161616", "Black", 1000),
-            ]:
-                inventory.create(
-                    s,
-                    inventory.SpoolInput(
-                        material=mat,
-                        color_hex=hexc,
-                        color_name=cname,
-                        remaining_g=grams,
-                        cost_per_kg=22.0,
-                        brand="Demo",
-                        location="Shelf A",
-                    ),
-                )
-            events.record(
-                s,
-                "demo.started",
-                "Demo farm created: 4 simulated printers. "
-                "All telemetry in this database is synthetic.",
-                level="warning",
-            )
+        demo.prepare(s, secrets, sims, farm)
     db.dispose()
 
     app = create_app(settings, secrets=secrets, ssdp_port=args.ssdp_port)
+    state = app.state.pfos
+    operator = asyncio.create_task(demo.Operator(state.db, state.hub, sims, args.speed).run())
     print(
         f"Print Farm OS demo: http://127.0.0.1:{args.port}  "
         f"({len(sims)} simulated printers at {args.speed:g}x; data in {data_dir})"
     )
-    print("Everything shown is simulated. Ctrl+C to stop.")
+    print("Everything shown is simulated, including the operator who clears the plates.")
+    print("Ctrl+C to stop.")
     if args.open:
         webbrowser.open(f"http://127.0.0.1:{args.port}")
     try:
         await _serve(app, replace(settings))
     finally:
+        operator.cancel()
         await farm.stop()
         lock.release()
 

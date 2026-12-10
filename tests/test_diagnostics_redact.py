@@ -249,7 +249,9 @@ def test_status_dict_is_redacted_like_a_capture() -> None:
     status = {
         "task_name": "Acme widget",
         "link_detail": f"cannot reach {HOST}:8883: timed out",
-        "errors": [{"code": "0300400C", "message": f"print error on {SERIAL}", "severity": "error"}],
+        "errors": [
+            {"code": "0300400C", "message": f"print error on {SERIAL}", "severity": "error"}
+        ],
         "nozzle_c": 215.0,
     }
     out = redact_status(status, r)
@@ -269,3 +271,67 @@ def test_summary_counts_what_was_replaced() -> None:
     counts = r.summary()
     assert counts["name"] == 2 and counts["serial"] >= 1 and counts["url"] == 2
     assert counts["ip"] >= 1 and counts["ssid"] == 1 and counts["user"] == 2
+
+
+def test_a_short_host_name_is_matched_as_a_whole_token_only() -> None:
+    r = Redactor(serial=SERIAL, host="a1", secrets=[CODE])
+    red = r.payload(
+        {"print": {"tray_color": "A1B2C3FF", "note": "reached a1 at a1:8883 (not a12)", "x": "A1"}}
+    )
+    assert red["print"]["tray_color"] == "A1B2C3FF"  # the colour is not a host
+    assert (
+        red["print"]["note"] == f"reached {HOST_PLACEHOLDER} at {HOST_PLACEHOLDER}:8883 (not a12)"
+    )
+    assert red["print"]["x"] == HOST_PLACEHOLDER
+    assert r.leaks(b"colour A1B2C3FF") == [] and r.leaks(b"host a1.") == ["host"]
+
+
+def test_secrets_are_found_in_any_letter_case() -> None:
+    r = redactor()
+    assert r.text(f"upper {CODE.upper()} lower {CODE.lower()}") == (
+        f"upper {SECRET_PLACEHOLDER} lower {SECRET_PLACEHOLDER}"
+    )
+    assert r.leaks(CODE.upper().encode()) == ["secret"]
+
+
+def test_places_and_certificates_are_replaced() -> None:
+    red = redactor().payload(
+        {
+            "time_zone": "Asia/Kolkata",
+            "region": "IN",
+            "device_cert": "MIIB...",
+            "ip_address": 3232235833,
+            "lat": 12.97,
+            "flat": 1,  # not a place: "lat" must be a whole word
+        }
+    )
+    assert red == {
+        "time_zone": "place-1",
+        "region": "place-2",
+        "device_cert": "id-1",
+        "ip_address": 0,
+        "lat": "place-3",
+        "flat": 1,
+    }
+
+
+def test_scrub_removes_literals_from_a_finished_document_and_keeps_it_valid() -> None:
+    r = Redactor(serial=SERIAL, host=HOST, secrets=["20241201"])
+    document = {
+        "target": {"host": "(not recorded)", "port": 8883},  # no key rules: "host" stays a key
+        f"key {SERIAL}": [f"x{SERIAL.lower()}y", {"n": 20241201, "ok": True, "none": None}],
+        "detail": f"cannot reach {HOST}:8883",
+        "ratio": 0.5,
+    }
+    out = r.scrub(document)
+    assert out == {
+        "target": {"host": "(not recorded)", "port": 8883},
+        f"key {SERIAL_PLACEHOLDER}": [
+            f"x{SERIAL_PLACEHOLDER}y",
+            {"n": 0, "ok": True, "none": None},
+        ],
+        "detail": f"cannot reach {HOST_PLACEHOLDER}:8883",
+        "ratio": 0.5,
+    }
+    assert r.leaks(json.dumps(out).encode()) == []
+    assert document["detail"].startswith("cannot reach 192")  # the input is not changed

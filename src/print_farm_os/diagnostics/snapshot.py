@@ -76,8 +76,11 @@ def printer_snapshot(
         "field_coverage": coverage,
         "redaction": {"names_kept": redactor.keep_names},
     }
-    # Belt and braces: scrub the known literals from the finished document as well.
-    clean = redactor.scrub_literals(json.dumps(out, ensure_ascii=False, default=str))
-    redactor.check_clean(clean.encode("utf-8"), "the diagnostics snapshot")
-    result: dict[str, Any] = json.loads(clean)
+    # A last pass over the finished document, then a check of its bytes: the endpoint answers
+    # with an error rather than with the serial, the address or the access code.
+    result: dict[str, Any] = redactor.scrub(out)
+    redactor.check_clean(
+        json.dumps(result, ensure_ascii=False, default=str).encode("utf-8"),
+        "the diagnostics snapshot",
+    )
     return result

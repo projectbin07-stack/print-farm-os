@@ -19,8 +19,13 @@ from print_farm_os.diagnostics.analysis import (
     values_at,
 )
 from print_farm_os.diagnostics.capture import Session, TlsInfo
-from print_farm_os.diagnostics.redact import Redactor
-from print_farm_os.diagnostics.report import build_report, render_markdown
+from print_farm_os.diagnostics.redact import RedactionError, Redactor
+from print_farm_os.diagnostics.report import (
+    build_report,
+    bundle_members,
+    bundle_name,
+    render_markdown,
+)
 from print_farm_os.live.bambu import protocol
 from print_farm_os.live.bambu.client import looks_full
 from print_farm_os.live.status import Activity
@@ -338,9 +343,53 @@ def test_anything_but_the_status_request_fails_the_read_only_check() -> None:
 
 def test_details_are_redacted() -> None:
     s = session(
-        tcp_error=f"TimeoutError: could not reach 192.168.1.57 ({SERIAL})", tls=None, connected=False
+        tcp_error=f"TimeoutError: could not reach 192.168.1.57 ({SERIAL})",
+        tls=None,
+        connected=False,
     )
     report, _code = report_for(s, [])
     detail = report["checks"][0]["detail"]
     assert "192.168.1.57" not in detail and SERIAL not in detail
     assert "HOST-REDACTED" in detail and "SERIAL-REDACTED" in detail
+
+
+def test_analysis_does_not_change_the_messages_it_is_given() -> None:
+    frames = sim_frames()
+    before = repr(frames)
+    analyze(frames, now=NOW)
+    assert repr(frames) == before
+
+
+def test_no_report_means_the_simulator_marker_is_unknown() -> None:
+    report, code = report_for(session(), [])
+    got = results(report)
+    assert code == 1 and got["first_report"] == "FAIL" and got["full_report"] == "FAIL"
+    marker = next(c for c in report["checks"] if c["id"] == "simulated")
+    assert marker["detail"].startswith("unknown")
+    md = render_markdown(report)
+    assert "whether the target is a simulator is not known" in md and "SIMULATED" not in md
+
+
+def test_the_bundle_refuses_to_hold_the_serial_or_the_access_code() -> None:
+    r = Redactor(serial=SERIAL, host="192.168.1.57", secrets=["k9Xw27Qp"])
+    report, _code = report_for(session(), sim_frames())
+    clean = bundle_members(report, [{"t": 0.0, "topic": "t", "payload": {}}], "# ok", r)
+    assert set(clean) == {"report.md", "report.json", "status.json", "capture.jsonl"}
+    for where, leak in (("report", SERIAL), ("capture", "K9XW27QP"), ("markdown", "192.168.1.57")):
+        bad_report = {**report, "note": leak} if where == "report" else report
+        entries = [{"t": 0.0, "payload": {"x": leak}}] if where == "capture" else []
+        # The markdown is scrubbed here as well, so a leak there is repaired, not refused.
+        markdown = f"# {leak}" if where == "markdown" else "# ok"
+        if where == "markdown":
+            members = bundle_members(bad_report, entries, markdown, r)
+            assert leak.encode() not in members["report.md"]
+            continue
+        with pytest.raises(RedactionError) as exc:
+            bundle_members(bad_report, entries, markdown, r)
+        assert leak not in str(exc.value) and "nothing was written" in str(exc.value)
+
+
+def test_bundle_name() -> None:
+    assert bundle_name("p1s", NOW) == "pfos-validation-p1s-20261210-090000.zip"
+    assert bundle_name(None, NOW) == "pfos-validation-unknown-20261210-090000.zip"
+    assert bundle_name("../A1 mini", NOW) == "pfos-validation-a1-mini-20261210-090000.zip"
