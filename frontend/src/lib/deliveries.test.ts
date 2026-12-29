@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deliverySummary, deliveryVerdict, deliveryWork, forecastWork } from './deliveries';
+import { deliverySummary, deliveryVerdict, deliveryWork, forecastFilament, forecastWork } from './deliveries';
 
 describe('deliveryVerdict', () => {
   it('says how late or how much time is to spare', () => {
@@ -41,5 +41,21 @@ describe('forecastWork', () => {
     expect(forecastWork({ plates_to_release: 1, plates_queued: 0, plates_printing: 0 })).toBe('1 plate not released yet');
     expect(forecastWork({ plates_to_release: 0, plates_queued: 1, plates_printing: 0 })).toBe('1 plate in the queue');
     expect(forecastWork({ plates_to_release: 0, plates_queued: 0, plates_printing: 0 })).toBe('');
+  });
+});
+
+describe('forecastFilament', () => {
+  const black = { material: 'PLA', color_hex: '#161616', color_name: 'black', order_g: 300, needed_g: 600, stock_g: 500, shortfall_g: 100 };
+
+  it('warns when the stock does not cover the queue, the accepted orders and this order', () => {
+    const line = forecastFilament(black);
+    expect(line.tone).toBe('warn');
+    expect(line.text).toBe('PLA black: this order needs 300 g. With the queue and the accepted orders that is 600 g against 500 g in stock: 100 g short.');
+  });
+
+  it('says so when the stock covers it', () => {
+    const line = forecastFilament({ ...black, needed_g: 400, shortfall_g: 0, color_hex: null, color_name: '' });
+    expect(line.tone).toBe('ok');
+    expect(line.text).toBe('PLA, any colour: this order needs 300 g; 500 g in stock covers everything queued and accepted with it.');
   });
 });

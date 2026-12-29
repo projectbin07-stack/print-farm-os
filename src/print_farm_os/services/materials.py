@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..db.models import Job, Order, OrderLine, PrintFile, Product
@@ -73,7 +73,10 @@ class _Row:
             self.earliest_due = when
 
 
-def requirements(s: Session) -> dict[str, Any]:
+def requirements(s: Session, also_order: int | None = None) -> dict[str, Any]:
+    """What the queue and the accepted orders need of each polymer and colour, against the
+    stock. ``also_order`` counts one more order as accepted whatever its status: a quote,
+    to see what accepting it would need."""
     rows: dict[tuple[str, str | None], _Row] = {}
     unknown: list[dict[str, Any]] = []
 
@@ -114,7 +117,7 @@ def requirements(s: Session) -> dict[str, Any]:
 
     accepted = (
         select(Order)
-        .where(Order.status.in_(ACCEPTED))
+        .where(or_(Order.status.in_(ACCEPTED), Order.id == also_order))
         .options(
             selectinload(Order.lines).selectinload(OrderLine.jobs),
             selectinload(Order.lines).selectinload(OrderLine.product).selectinload(Product.file),

@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- **The order forecast checks the filament.** Beside the date, `GET /orders/{id}/forecast`
+  and the order page now say what the order still needs of each polymer and colour, and
+  whether the stock covers it together with everything queued and accepted: "PETG Blue:
+  this order needs 6.20 kg. With the queue and the accepted orders that is 6.51 kg against
+  910 g in stock: 5.60 kg short." A quote is counted as if it were accepted; asking
+  changes nothing.
+- Plates whose filament use is not known are named, not counted as zero.
+
+The date is still a matter of printer time alone: a shortage is reported beside it and does
+not change it, because filament can be bought.
+
 ## [0.5.1] - 2026-12-29
 
 ### Fixed

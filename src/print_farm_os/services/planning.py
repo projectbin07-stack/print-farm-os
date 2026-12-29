@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..db.models import Job, Order, Printer, PrintRun
 from ..live.status import Activity, Link, PrinterStatus
-from . import Conflict, ServiceError, costing
+from . import Conflict, ServiceError, costing, materials
 from . import jobs as job_svc
 from . import orders as order_svc
 from . import settings as settings_svc
@@ -476,6 +476,29 @@ def order_forecast(
         finishes.append(finish)
         if key in by_key:
             reasons[name] = by_key[key]
+    # Whether the stock covers the filament: for everything queued and accepted, with this
+    # order counted in even while it is a quote. A shortage is not this order's alone.
+    need = materials.requirements(s, also_order=o.id)
+    mine = {j.id for j in jobs}
+    filament: list[dict[str, Any]] = []
+    for m in need["materials"]:
+        grams = sum(e["grams"] for e in m["jobs"] if e["id"] in mine)
+        grams += sum(e["grams"] for e in m["orders"] if e["id"] == o.id)
+        if grams > 0:
+            filament.append(
+                {
+                    "material": m["material"],
+                    "color_hex": m["color_hex"],
+                    "color_name": m["color_name"],
+                    "order_g": round(grams, 1),
+                    "needed_g": m["needed_g"],
+                    "stock_g": m["stock_g"],
+                    "shortfall_g": m["shortfall_g"],
+                }
+            )
+    filament_unknown = [
+        u["name"] for u in need["unknown"] if u["order_id"] == o.id or u["job_id"] in mine
+    ]
     return {
         "order_id": o.id,
         "reference": o.reference,
@@ -492,6 +515,11 @@ def order_forecast(
         # Product name -> printer -> why it cannot print there.
         "reasons": reasons,
         "notes": inp.notes,
+        # What this order still needs of each polymer and colour (order_g), with the need of
+        # everything queued and accepted including this order (needed_g) against the stock.
+        "filament": filament,
+        # Plates of this order whose filament use is not known.
+        "filament_unknown": filament_unknown,
     }
 
 

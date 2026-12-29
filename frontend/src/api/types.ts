@@ -497,6 +497,22 @@ export interface OrderForecast {
   /** Product name -> printer -> why it cannot print there. */
   reasons: Record<string, Record<string, string[]>>;
   notes: string[];
+  /** What this order still needs of each polymer and colour. Absent from servers before 0.6. */
+  filament?: ForecastFilament[];
+  /** Plates of this order whose filament use is not known. */
+  filament_unknown?: string[];
+}
+
+export interface ForecastFilament {
+  material: string;
+  color_hex: string | null;
+  color_name: string;
+  /** Grams this order still needs. */
+  order_g: number;
+  /** Grams everything queued and accepted needs, this order included. */
+  needed_g: number;
+  stock_g: number;
+  shortfall_g: number;
 }
 
 export interface Plan {
