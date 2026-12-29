@@ -458,6 +458,24 @@ export interface PlanAssignment {
   spools: string[];
 }
 
+/** When an order, or a loose job with a due date, ends according to the plan. */
+export interface PlanDelivery {
+  kind: 'order' | 'job';
+  id: number;
+  /** The order's reference or the job's name. */
+  name: string;
+  customer: string | null;
+  due_at: string | null;
+  /** When its last plate ends; null when something is not in the plan (see problems). */
+  finish: string | null;
+  /** Minutes after the due date (negative: before it); null without a finish or a due date. */
+  late_min: number | null;
+  state: 'late' | 'on_time' | 'unknown' | 'no_due_date';
+  plates_planned: number;
+  plates_printing: number;
+  problems: string[];
+}
+
 export interface Plan {
   generated_at: string;
   planner: string;
@@ -480,6 +498,8 @@ export interface Plan {
   objective: { before_search: number; total: number };
   /** The improvement search: null when it did not run (0 iterations or nothing to place). */
   search: { iterations: number; requested: number; stopped_by: string; seconds: number } | null;
+  /** Late first, then what could not be forecast, then on time. Absent from older servers. */
+  deliveries?: PlanDelivery[];
 }
 
 export interface FarmSettings {

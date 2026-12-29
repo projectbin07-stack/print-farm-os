@@ -11,10 +11,11 @@ import printfarm_planner as pp
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db.models import Job, Printer, PrintRun
+from ..db.models import Job, Order, Printer, PrintRun
 from ..live.status import Activity, Link, PrinterStatus
 from . import ServiceError
 from . import jobs as job_svc
+from . import orders as order_svc
 from . import settings as settings_svc
 from .registry import printer_spec
 
@@ -219,6 +220,114 @@ def _reasons(s: Session, job_id: int | None, reasons: dict[str, list[str]]) -> d
     }
 
 
+def deliveries(
+    s: Session,
+    inp: PlanInput,
+    schedule: pp.Schedule,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    """When each accepted order, and each loose job with a due date, will have its last
+    plate printed according to this plan, against its due date.
+
+    A finish time is given only when everything still to print is in the plan or on a
+    printer now. Otherwise ``finish`` is ``None`` and ``problems`` says what is missing: a
+    forecast is not made from part of the work.
+    """
+    base = now.replace(second=0, microsecond=0)
+    planned: dict[int, list[float]] = {}
+    for a in schedule.assignments:
+        job_id = inp.job_ids.get(a.plate.job.name)
+        if job_id is not None:
+            planned.setdefault(job_id, []).append(a.end)
+    unscheduled = {inp.job_ids.get(u.job.name) for u in schedule.unscheduled}
+    skipped = {sk["job_id"]: sk["reason"] for sk in inp.skipped}
+    by_printer_id = {pid: name for name, pid in inp.printer_ids.items()}
+    running: dict[int, list[float]] = {}
+    for run in s.scalars(select(PrintRun).where(PrintRun.outcome == "running")):
+        if run.job_id:
+            state = inp.initial.get(by_printer_id.get(run.printer_id, ""))
+            running.setdefault(run.job_id, []).append(state.available_at_min if state else 0.0)
+
+    def job_forecast(job: Job) -> tuple[float | None, int, int, list[str]]:
+        """(minutes until its last plate ends, plates planned, plates printing, problems)."""
+        ends = planned.get(job.id, [])
+        now_printing = running.get(job.id, [])
+        left = job_svc.remaining_copies(job)
+        problems: list[str] = []
+        if job.id in skipped:
+            problems.append(f"{job.name} is not planned: {skipped[job.id]}")
+        elif len(ends) + len(now_printing) < left:
+            missing = left - len(ends) - len(now_printing)
+            why = "no printer can take it" if job.id in unscheduled else "not in the plan"
+            problems.append(f"{missing} plate{'' if missing == 1 else 's'} of {job.name}: {why}")
+        finish = max([*ends, *now_printing], default=None)
+        return (None if problems else finish), len(ends), len(now_printing), problems
+
+    def entry(
+        kind: str,
+        ident: int,
+        name: str,
+        customer: str | None,
+        due_at: datetime | None,
+        jobs: list[Job],
+        problems: list[str],
+    ) -> dict[str, Any]:
+        finishes: list[float] = []
+        plates = printing = 0
+        for job in jobs:
+            finish, n, m, why = job_forecast(job)
+            plates += n
+            printing += m
+            problems.extend(why)
+            if finish is not None:
+                finishes.append(finish)
+        finish_at = base + timedelta(minutes=max(finishes)) if finishes and not problems else None
+        late_min = None
+        if finish_at is not None and due_at is not None:
+            late_min = round((finish_at - due_at).total_seconds() / 60.0, 1)
+        if finish_at is None:
+            state = "unknown"
+        elif late_min is None:
+            state = "no_due_date"
+        else:
+            state = "late" if late_min > 0 else "on_time"
+        return {
+            "kind": kind,
+            "id": ident,
+            "name": name,
+            "customer": customer,
+            "due_at": due_at.isoformat() if due_at else None,
+            "finish": finish_at.isoformat() if finish_at else None,
+            "late_min": late_min,
+            "state": state,
+            "plates_planned": plates,
+            "plates_printing": printing,
+            "problems": problems,
+        }
+
+    out: list[dict[str, Any]] = []
+    accepted = select(Order).where(Order.status.in_(("open", "in_production")))
+    for o in s.scalars(accepted.order_by(Order.id)):
+        problems = [
+            f"{line.description} is not released to the queue" for line in order_svc.unreleased(o)
+        ]
+        jobs = [j for j in o.jobs if j.status in ("queued", "printing")]
+        jobs = [j for j in jobs if job_svc.remaining_copies(j) > 0]
+        if not jobs and not problems:
+            continue
+        customer = o.customer.name if o.customer else None
+        out.append(entry("order", o.id, o.reference, customer, o.due_at, jobs, problems))
+    loose = select(Job).where(Job.status.in_(("queued", "printing")), Job.order_id.is_(None))
+    for job in s.scalars(loose.order_by(Job.id)):
+        if job.due_at is None or job_svc.remaining_copies(job) <= 0:
+            continue
+        out.append(entry("job", job.id, job.name, None, job.due_at, [job], []))
+
+    rank = {"late": 0, "unknown": 1, "on_time": 2, "no_due_date": 3}
+    out.sort(key=lambda d: (rank[d["state"]], -(d["late_min"] or 0.0), d["finish"] or ""))
+    return out
+
+
 def plan(
     s: Session,
     statuses: Mapping[int, PrinterStatus],
@@ -316,4 +425,6 @@ def plan(
         },
         "objective": {"before_search": objective_before, "total": objective.total},
         "search": search,
+        # The work list plans only what can start now, which says nothing about deliveries.
+        "deliveries": deliveries(s, inp, schedule, now) if copy_cap is None else [],
     }

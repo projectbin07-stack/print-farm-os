@@ -100,6 +100,9 @@ def test_file_job_plan_and_reports_flow(client: TestClient) -> None:
     assert r.status_code == 201, r.text
     plan = client.post("/api/v1/plan", json={"iterations": 20}).json()
     assert len(plan["assignments"]) == 2, plan
+    (delivery,) = plan["deliveries"]  # the job has a due date, far away
+    assert (delivery["kind"], delivery["name"], delivery["state"]) == ("job", "two", "on_time")
+    assert delivery["plates_planned"] == 2 and delivery["late_min"] < 0
     assert client.get(f"/api/v1/files/{file_id}/download").content[:2] == b"PK"
     csv = client.get("/api/v1/reports/runs.csv?days=7")
     assert csv.headers["content-type"].startswith("text/csv")
