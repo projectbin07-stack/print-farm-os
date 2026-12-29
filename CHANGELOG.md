@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-29
+
+Faster with a long queue and many orders. Nothing changes in what is planned or shown.
+
+### Changed
+
+- **The order list is read with a fixed number of queries.** It read each order's lines,
+  products, jobs, files and prints separately (733 queries for 108 orders). `GET /orders` for
+  120 orders now takes 48 ms instead of 198 ms on the benchmark machine.
+- **printfarm-planner 0.6.1**, which scores each job once per placement instead of each plate
+  and gives the same plans: the greedy plan of 1,387 queued plates takes 1.1 s instead of
+  3.8 s, and of 287 plates 56 ms instead of 169 ms.
+
 ## [0.2.0] - 2026-12-29
 
 The production workflow, from quote to shipped order, and the tools to validate the printer

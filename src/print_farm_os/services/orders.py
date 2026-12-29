@@ -13,7 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..db.models import Customer, Job, Order, OrderLine, PrintRun, Product
 from . import Conflict, NotFound, ServiceError, costing, events
@@ -472,8 +472,25 @@ def _line_dict(
     }
 
 
+def _ended_runs(s: Session, job_ids: list[int]) -> dict[int, list[PrintRun]]:
+    """The finished and failed prints of these jobs, by job."""
+    by_job: dict[int, list[PrintRun]] = {}
+    if job_ids:
+        runs = s.scalars(
+            select(PrintRun).where(PrintRun.job_id.in_(job_ids), PrintRun.ended_at.is_not(None))
+        )
+        for run in runs:
+            assert run.job_id is not None
+            by_job.setdefault(run.job_id, []).append(run)
+    return by_job
+
+
 def _actual(
-    s: Session, o: Order, fs: settings_svc.FarmSettings, prices: costing.MaterialPrices
+    s: Session,
+    o: Order,
+    fs: settings_svc.FarmSettings,
+    prices: costing.MaterialPrices,
+    runs_by_job: dict[int, list[PrintRun]] | None = None,
 ) -> tuple[float, int]:
     """What the order's finished and failed prints have cost so far."""
     from .analytics import run_material
@@ -481,11 +498,10 @@ def _actual(
     job_ids = [j.id for j in o.jobs]
     if not job_ids:
         return 0.0, 0
+    if runs_by_job is None:
+        runs_by_job = _ended_runs(s, job_ids)
     total, count = 0.0, 0
-    runs = s.scalars(
-        select(PrintRun).where(PrintRun.job_id.in_(job_ids), PrintRun.ended_at.is_not(None))
-    )
-    for run in runs:
+    for run in (r for job_id in job_ids for r in runs_by_job.get(job_id, ())):
         assert run.ended_at is not None
         hours = (run.ended_at - run.started_at).total_seconds() / 3600.0
         material = run_material(run)
@@ -501,6 +517,7 @@ def to_dict(
     o: Order,
     fs: settings_svc.FarmSettings | None = None,
     prices: costing.MaterialPrices | None = None,
+    runs_by_job: dict[int, list[PrintRun]] | None = None,
 ) -> dict[str, Any]:
     fs = fs or settings_svc.get(s)
     prices = prices or costing.material_prices(s, fs)
@@ -521,7 +538,7 @@ def to_dict(
             + sum(planned_copies(j) * (c or 0.0) for j, c in zip(loose, loose_costs, strict=True)),
             2,
         )
-    actual, runs = _actual(s, o, fs, prices)
+    actual, runs = _actual(s, o, fs, prices, runs_by_job)
     return {
         "id": o.id,
         "reference": o.reference,
@@ -552,6 +569,24 @@ def to_dict(
 
 
 def describe_all(s: Session) -> list[dict[str, Any]]:
+    """Every order as ``to_dict`` gives it, read with a fixed number of queries: what an
+    order's description touches (lines, products, jobs, files, customer, runs) is loaded for
+    all orders at once instead of order by order."""
     fs = settings_svc.get(s)
     prices = costing.material_prices(s, fs)
-    return [to_dict(s, o, fs, prices) for o in list_all(s)]
+    found = list(
+        s.scalars(
+            select(Order)
+            .options(
+                joinedload(Order.customer),
+                selectinload(Order.jobs).selectinload(Job.file),
+                selectinload(Order.lines).selectinload(OrderLine.jobs).selectinload(Job.file),
+                selectinload(Order.lines)
+                .selectinload(OrderLine.product)
+                .selectinload(Product.file),
+            )
+            .order_by(Order.due_at.is_(None), Order.due_at, Order.id)
+        )
+    )
+    runs_by_job = _ended_runs(s, [j.id for o in found for j in o.jobs])
+    return [to_dict(s, o, fs, prices, runs_by_job) for o in found]
