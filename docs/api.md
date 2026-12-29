@@ -19,7 +19,7 @@ interactive reference is at <http://127.0.0.1:8787/api/docs>. The OpenAPI docume
 | Files | `GET/POST /files` (multipart field `upload`), `GET/DELETE /files/{id}`, `GET /files/{id}/download`, `GET /files/{id}/thumbnail`, `POST /files/{id}/reanalyze` |
 | Jobs | `GET/POST /jobs`, `GET/PUT/DELETE /jobs/{id}`, `POST /jobs/{id}/cancel`, `POST /plan`, `GET /tasks` |
 | Runs | `GET/POST /runs`, `PATCH /runs/{id}` (correct an outcome, failure reason or filament) |
-| Inventory | `GET/POST /spools`, `PUT /spools/{id}`, `POST /spools/{id}/assign`, `POST /spools/{id}/archive`, `GET /inventory/stock` |
+| Inventory | `GET/POST /spools`, `PUT /spools/{id}`, `POST /spools/{id}/assign`, `POST /spools/{id}/archive`, `GET /inventory/stock`, `GET /inventory/requirements` |
 | Products | `GET/POST /products`, `GET/PUT/DELETE /products/{id}` |
 | Orders | `GET/POST /orders`, `GET/PUT/DELETE /orders/{id}`, `POST /orders/{id}/status`, `POST /orders/{id}/release`, `GET /orders/{id}/quote.html` |
 | Maintenance | `GET /maintenance`, `POST /maintenance/tasks`, `POST /maintenance/tasks/{id}/complete`, `DELETE /maintenance/tasks/{id}`, `GET/POST /maintenance/logs` |
@@ -76,8 +76,16 @@ printer states, the bed states and a fast plan of the queue, so it is always cur
 | `clear_plate` | A finished print is still on the bed | `{"type": "bed_clear", "printer_id": N}`: call `POST /printers/N/bed-clear` |
 | `start_print` | The plan's next print for a free printer, with the spools to load (`load`: each spool, whether it is loaded, and stock spools that would do) | open the queue |
 | `ship_order` | Every plate of an order is done: pack and ship it (a warning once it is overdue) | open the order |
+| `material` | The queue needs more of a filament than the spools hold, with the grams missing and the jobs that need it | open the inventory |
 | `maintenance` | A maintenance task is due | open maintenance |
 | `unscheduled` | A queued job that no printer can take, with the reasons | open the queue |
+
+`GET /inventory/requirements` gives the figures behind the `material` task, one entry per
+material and colour (`color_hex` is `null` when the jobs name no colour): `queued_g` for plates
+still to print, `unreleased_g` for product lines of accepted orders that are not in the queue
+yet, `stock_g`, `queue_shortfall_g` and `shortfall_g` (for everything accepted), with the `jobs`
+and `orders` that need it. Jobs and lines whose filament weight or material is not known are
+listed in `unknown` and are not in the figures.
 
 A `start_print` task carries `blocked_by: "clear_plate:N"` while the plate of the previous print
 is still on that bed. `summary` counts the tasks by kind.

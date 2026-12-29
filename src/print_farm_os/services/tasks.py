@@ -17,12 +17,20 @@ from sqlalchemy.orm import Session
 
 from ..db.models import Job, Order, Printer, PrintRun, Spool
 from ..live.status import Activity, Link, PrinterStatus
-from . import ServiceError, maintenance, planning
+from . import ServiceError, maintenance, materials, planning
 from . import jobs as job_svc
 from .registry import base_polymer
 
 ACTIVE = (Activity.PREPARING, Activity.PRINTING, Activity.PAUSED)
-KINDS = ("attention", "clear_plate", "start_print", "ship_order", "maintenance", "unscheduled")
+KINDS = (
+    "attention",
+    "clear_plate",
+    "start_print",
+    "ship_order",
+    "material",
+    "maintenance",
+    "unscheduled",
+)
 _OUTCOME_WORDS = {
     "success": "finished",
     "failed": "failed",
@@ -415,6 +423,28 @@ def build(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> d
             )
         )
 
+    # Filament the queue needs and the inventory does not hold: worth knowing before the
+    # print that runs out is on a bed.
+    for need in materials.requirements(s)["materials"]:
+        short = need["queue_shortfall_g"]
+        if short <= 0:
+            continue
+        what = materials.label(need["material"], need["color_hex"], need["color_name"])
+        needing = need["jobs"]
+        first_job = needing[0]["name"] if needing else ""
+        others = f" and {len(needing) - 1} more" if len(needing) > 1 else ""
+        tasks.append(
+            _task(
+                "material",
+                f"{need['material']}:{need['color_hex'] or ''}",
+                "warning",
+                f"Not enough {what} for the queue",
+                detail=f"{short:,.0f} g short: the queue needs {need['queued_g']:,.0f} g and "
+                f"{need['stock_g']:,.0f} g is in stock · for {first_job}{others}",
+                action={"type": "open", "href": "/inventory"},
+            )
+        )
+
     for m in maintenance.overview(s, now):
         if m["state"] != "overdue":
             continue
@@ -443,10 +473,12 @@ def build(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> d
             order = 3 if t["blocked_by"] is None else 4
         elif kind == "ship_order":
             order = 5
-        elif kind == "maintenance":
+        elif kind == "material":
             order = 6
-        else:
+        elif kind == "maintenance":
             order = 7
+        else:
+            order = 8
         return (order, t["start"] or "", t["printer"] or t["title"])
 
     tasks.sort(key=rank)

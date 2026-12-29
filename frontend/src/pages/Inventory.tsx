@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
-import type { Printer, Spool, SpoolBody, StockRow } from '../api/types';
+import type { FilamentRequirements, Printer, Spool, SpoolBody, StockRow } from '../api/types';
 import { Button } from '../components/Button';
 import { Dialog, useConfirm } from '../components/Dialog';
 import { Drawer } from '../components/Drawer';
@@ -15,7 +15,8 @@ import { Swatch } from '../components/Swatch';
 import { Table } from '../components/Table';
 import { useToast } from '../components/Toast';
 import { normalizeHex } from '../lib/color';
-import { formatGrams, parseOptionalNumber } from '../lib/format';
+import { formatDate, formatGrams, parseOptionalNumber } from '../lib/format';
+import { coverage, needFor, needLabel, needState } from '../lib/requirements';
 import { useApi } from '../lib/useApi';
 import { usePrinters, useRegistryMaterials, useRegistryPrinters } from '../lib/usePrinters';
 
@@ -271,6 +272,7 @@ export function InventoryPage() {
   const [showArchived, setShowArchived] = useState(false);
   const spools = useApi<Spool[]>(`/spools${showArchived ? '?include_archived=true' : ''}`);
   const stock = useApi<StockRow[]>('/inventory/stock');
+  const needs = useApi<FilamentRequirements>('/inventory/requirements');
   const { printers } = usePrinters();
   const confirm = useConfirm();
   const toast = useToast();
@@ -282,6 +284,7 @@ export function InventoryPage() {
   const reloadAll = () => {
     void spools.reload();
     void stock.reload();
+    void needs.reload();
   };
 
   async function archive(s: Spool) {
@@ -308,6 +311,73 @@ export function InventoryPage() {
           <Icon name="plus" size={14} /> Add spool
         </Button>
       </div>
+
+      {needs.data && (needs.data.materials.length > 0 || needs.data.unknown.length > 0) && (
+        <section className="card" aria-label="Filament for the queue" style={{ marginBottom: 'var(--s4)' }}>
+          <div className="card-head">
+            <h3>Filament for the queue</h3>
+            <span className="small faint">
+              {needs.data.summary.short_for_queue > 0
+                ? `${needs.data.summary.short_for_queue} short for the queue`
+                : needs.data.summary.short > 0
+                  ? `${needs.data.summary.short} short once every accepted order is released`
+                  : 'the stock covers everything accepted'}
+            </span>
+          </div>
+          {needs.data.materials.length > 0 && (
+            <Table label="Filament for the queue" minWidth={860}>
+              <thead>
+                <tr>
+                  <th>Filament</th>
+                  <th className="num">In the queue</th>
+                  <th className="num">Not released</th>
+                  <th style={{ width: 220 }}>In stock</th>
+                  <th>Status</th>
+                  <th>For</th>
+                </tr>
+              </thead>
+              <tbody>
+                {needs.data.materials.map((n) => {
+                  const state = needState(n);
+                  return (
+                    <tr key={`${n.material}-${n.color_hex ?? 'any'}`}>
+                      <td>
+                        <div className="row tight">
+                          {n.color_hex && <Swatch color={n.color_hex} label={needLabel(n)} />}
+                          <span className="cell-title">{needLabel(n)}</span>
+                        </div>
+                        {n.earliest_due && <div className="cell-sub nowrap">first due {formatDate(n.earliest_due)}</div>}
+                      </td>
+                      <td className="num tnum">{n.queued_g > 0 ? formatGrams(n.queued_g) : <span className="faint">–</span>}</td>
+                      <td className="num tnum">{n.unreleased_g > 0 ? formatGrams(n.unreleased_g) : <span className="faint">–</span>}</td>
+                      <td>
+                        <div className="progress-row">
+                          <ProgressBar value={coverage(n)} tone={state.tone} label={`${needLabel(n)}: share of the need in stock`} />
+                          <span className="tnum small nowrap" style={{ minWidth: 92, textAlign: 'right' }}>
+                            {formatGrams(n.stock_g)}
+                            <span className="faint xs"> · {n.spools}</span>
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <Tag tone={state.tone}>{state.text}</Tag>
+                        <div className="cell-sub">{state.detail}</div>
+                      </td>
+                      <td className="small">{needFor(n)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+          {needs.data.unknown.length > 0 && (
+            <div className="card-body small">
+              <strong>Not in these figures:</strong>{' '}
+              {needs.data.unknown.map((u) => `${u.name} (${u.reason})`).join(', ')}. Give the job or the product a filament weight and a material to count it.
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="layout-side">
         <section className="card" aria-label="Spools">

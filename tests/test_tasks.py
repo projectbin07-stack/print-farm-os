@@ -65,6 +65,7 @@ def test_finished_plate_must_be_cleared_before_the_next_print(s: Session) -> Non
         "maintenance": 0,
         "unscheduled": 0,
         "ship_order": 0,
+        "material": 0,
     }
 
     printer_svc.set_bed_clear(s, pid, True)

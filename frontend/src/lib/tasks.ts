@@ -21,6 +21,8 @@ const KINDS: Record<string, KindMeta> = {
   start_print: { label: 'Start print', tab: 'Start print', icon: 'play' },
   // Not in TASK_KINDS: its count appears in the strip only while an order is waiting to ship.
   ship_order: { label: 'Ship order', tab: 'Ship', icon: 'orders' },
+  // Like ship_order, counted in the strip only while filament is short for the queue.
+  material: { label: 'Filament short', tab: 'Filament', icon: 'inventory' },
   maintenance: { label: 'Maintenance', tab: 'Maintenance', icon: 'maintenance' },
   unscheduled: { label: 'Cannot be scheduled', tab: 'Unscheduled', icon: 'queue' },
 };

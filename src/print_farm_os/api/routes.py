@@ -31,6 +31,7 @@ from ..services import (
     events,
     inventory,
     maintenance,
+    materials,
     orders,
     planning,
     runs,
@@ -480,6 +481,14 @@ def archive_spool(spool_id: int, s: Session = DB) -> dict[str, Any]:
 @router.get("/inventory/stock", tags=["inventory"])
 def stock(s: Session = DB) -> list[dict[str, Any]]:
     return inventory.stock_by_material(s)
+
+
+@router.get("/inventory/requirements", tags=["inventory"])
+def filament_requirements(s: Session = DB) -> dict[str, Any]:
+    """Filament the queue and the accepted orders need, per material and colour, against
+    the stock: ``queued_g`` for plates in the queue, ``unreleased_g`` for order lines not
+    released yet, and what is short. Jobs whose filament is not known are in ``unknown``."""
+    return materials.requirements(s)
 
 
 # -- orders -------------------------------------------------------------------------------------

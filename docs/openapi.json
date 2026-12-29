@@ -3,7 +3,7 @@
  "info": {
   "title": "Print Farm OS",
   "description": "Local-first print farm management. All endpoints are under /api/v1.",
-  "version": "0.2.1"
+  "version": "0.3.0"
  },
  "paths": {
   "/api/v1/health": {
@@ -1665,6 +1665,30 @@
          },
          "type": "array",
          "title": "Response Stock Api V1 Inventory Stock Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/inventory/requirements": {
+   "get": {
+    "tags": [
+     "inventory"
+    ],
+    "summary": "Filament Requirements",
+    "description": "Filament the queue and the accepted orders need, per material and colour, against\nthe stock: ``queued_g`` for plates in the queue, ``unreleased_g`` for order lines not\nreleased yet, and what is short. Jobs whose filament is not known are in ``unknown``.",
+    "operationId": "filament_requirements_api_v1_inventory_requirements_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Filament Requirements Api V1 Inventory Requirements Get"
         }
        }
       }

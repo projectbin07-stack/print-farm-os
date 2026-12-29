@@ -116,7 +116,7 @@ Windows 11, Python 3.11); they depend on the machine, so compare runs on one mac
 
 | Request | 6 printers, 30 orders, 287 plates queued | 12 printers, 120 orders, 1,387 plates queued |
 |---|---|---|
-| Work list (`GET /tasks`, polled) | 40 ms | 223 ms |
+| Work list (`GET /tasks`, polled) | 49 ms | 250 ms |
 | Order list (`GET /orders`) | 14 ms | 48 ms |
 | Catalogue (`GET /products`) | 1 ms | 3 ms |
 | One order (`GET /orders/{id}`) | 3 ms | 3 ms |
