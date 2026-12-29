@@ -123,6 +123,16 @@ def main() -> None:
                 lambda s: planning.plan(s, statuses, now, iterations=0),
                 3,
             )
+            with db.session() as s:
+                waiting = next(
+                    o.id for o in orders.list_all(s) if o.status == "open" and orders.unreleased(o)
+                )
+            timed(
+                db,
+                f"order forecast (GET /orders/{waiting}/forecast)",
+                lambda s: planning.order_forecast(s, statuses, now, waiting),
+                3,
+            )
             timed(
                 db,
                 "whole plan with search (POST /plan)",

@@ -121,6 +121,7 @@ Windows 11, Python 3.11); they depend on the machine, so compare runs on one mac
 | Catalogue (`GET /products`) | 1 ms | 3 ms |
 | One order (`GET /orders/{id}`) | 3 ms | 3 ms |
 | Whole plan, greedy only (`POST /plan`, `iterations: 0`) | 0.06 s | 1.1 s |
+| Order forecast (`GET /orders/{id}/forecast`, on demand) | 0.06 s | 1.1 s |
 | Whole plan with search (`POST /plan`, defaults) | 5.1 s | 6.5 s |
 
 The work list plans only what can start now (at most one plate per job and printer), which is
@@ -130,6 +131,10 @@ against a time limit (5 s by default) rather than to a fixed number of iteration
 iterations and no limit, the 1,387-plate plan took minutes. The order list loads what every
 order's description needs (lines, products, jobs, files, prints) in a fixed number of queries,
 whatever the number of orders.
+
+An order forecast is one greedy plan of the whole queue, so it costs what that plan costs. That
+is why it is asked for with a button on the order page, and why the polled work list does not
+warn about late deliveries: the Plan page's delivery forecast does.
 
 ## Simulator
 
