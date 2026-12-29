@@ -1,3 +1,3 @@
 """Print Farm OS: local-first management for a fleet of FDM printers."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

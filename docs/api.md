@@ -21,7 +21,7 @@ interactive reference is at <http://127.0.0.1:8787/api/docs>. The OpenAPI docume
 | Runs | `GET/POST /runs`, `PATCH /runs/{id}` (correct an outcome, failure reason or filament) |
 | Inventory | `GET/POST /spools`, `PUT /spools/{id}`, `POST /spools/{id}/assign`, `POST /spools/{id}/archive`, `GET /inventory/stock`, `GET /inventory/requirements` |
 | Products | `GET/POST /products`, `GET/PUT/DELETE /products/{id}` |
-| Orders | `GET/POST /orders`, `GET/PUT/DELETE /orders/{id}`, `POST /orders/{id}/status`, `POST /orders/{id}/release`, `GET /orders/{id}/quote.html` |
+| Orders | `GET/POST /orders`, `GET/PUT/DELETE /orders/{id}`, `POST /orders/{id}/status`, `POST /orders/{id}/release`, `GET /orders/{id}/forecast`, `GET /orders/{id}/quote.html` |
 | Maintenance | `GET /maintenance`, `POST /maintenance/tasks`, `POST /maintenance/tasks/{id}/complete`, `DELETE /maintenance/tasks/{id}`, `GET/POST /maintenance/logs` |
 | Events | `GET /events`, `POST /events/acknowledge` |
 | Analytics | `GET /analytics?days=30`, `GET /reports/runs.csv?days=30`, `GET /reports/summary.html?days=30` |
@@ -132,6 +132,15 @@ An **order** has lines: a product and a quantity, or a free-text charge with a p
 with `"status": "quote"` to make a quote; `GET /orders/{id}/quote.html` is the printable document
 (a quote while it is a quote, an order confirmation afterwards). Internal figures (costs, margins
 and notes) never appear on it.
+
+`GET /orders/{id}/forecast` answers "when would this be ready?" for a quote or an order with
+work left. It plans the queue as it is now with the plates the order still needs added (as if
+they were released now) and returns `finish` (when its last plate ends), `due_at`, `late_min`
+and `state`, as in the plan's `deliveries`, with `plates_queued`, `plates_printing` and
+`plates_to_release`. Nothing is written. When a date cannot be given, `finish` is `null`,
+`problems` says why and `reasons` gives each printer's reason per product. It uses the greedy
+plan (`?strategy=` picks which), and other quotes and unreleased orders are not part of it. An
+order that is ready, shipped or cancelled, or has nothing to print, answers 409.
 
 ```bash
 curl -s -X POST http://127.0.0.1:8787/api/v1/orders -H 'content-type: application/json' -d '{

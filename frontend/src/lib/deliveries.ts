@@ -1,5 +1,5 @@
 /** Pure helpers for the plan's delivery forecast (POST /plan, `deliveries`). */
-import type { PlanDelivery } from '../api/types';
+import type { OrderForecast, PlanDelivery } from '../api/types';
 import { formatDuration } from './format';
 import type { Tone } from './status';
 
@@ -47,5 +47,15 @@ export function deliveryWork(d: Pick<PlanDelivery, 'plates_planned' | 'plates_pr
   const parts: string[] = [];
   if (d.plates_planned > 0) parts.push(`${d.plates_planned} plate${d.plates_planned === 1 ? '' : 's'} planned`);
   if (d.plates_printing > 0) parts.push(`${d.plates_printing} printing now`);
+  return parts.join(', ');
+}
+
+/** What an order's forecast covers: "4 plates not released yet, 2 in the queue, 1 printing now". */
+export function forecastWork(f: Pick<OrderForecast, 'plates_queued' | 'plates_printing' | 'plates_to_release'>): string {
+  const plates = (n: number) => `${n} plate${n === 1 ? '' : 's'}`;
+  const parts: string[] = [];
+  if (f.plates_to_release > 0) parts.push(`${plates(f.plates_to_release)} not released yet`);
+  if (f.plates_queued > 0) parts.push(`${f.plates_to_release > 0 ? f.plates_queued : plates(f.plates_queued)} in the queue`);
+  if (f.plates_printing > 0) parts.push(`${f.plates_printing} printing now`);
   return parts.join(', ');
 }

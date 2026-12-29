@@ -3,7 +3,7 @@
  "info": {
   "title": "Print Farm OS",
   "description": "Local-first print farm management. All endpoints are under /api/v1.",
-  "version": "0.4.0"
+  "version": "0.5.0"
  },
  "paths": {
   "/api/v1/health": {
@@ -2192,6 +2192,61 @@
          "type": "object",
          "additionalProperties": true,
          "title": "Response Release Order Api V1 Orders  Order Id  Release Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/orders/{order_id}/forecast": {
+   "get": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Forecast Order",
+    "description": "When the order's last plate would end if the plates it still needs were released\nnow, from a plan of the current queue with them added. Nothing is written. Works for\na quote: it is the date that can be promised today.",
+    "operationId": "forecast_order_api_v1_orders__order_id__forecast_get",
+    "parameters": [
+     {
+      "name": "order_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Order Id"
+      }
+     },
+     {
+      "name": "strategy",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "fill",
+       "title": "Strategy"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Forecast Order Api V1 Orders  Order Id  Forecast Get"
         }
        }
       }

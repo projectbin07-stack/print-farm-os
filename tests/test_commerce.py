@@ -535,6 +535,17 @@ def test_products_orders_and_quotes_over_http(client: TestClient) -> None:  # no
     assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
     assert "<h1>Quote</h1>" in page.text and "944.00" in page.text
 
+    # The date that can be promised for the quote: planned, with nothing queued by asking.
+    r = client.get(f"{api}/orders/{oid}/forecast")
+    assert r.status_code == 400 and "add a printer" in r.text
+    r = client.post(f"{api}/printers", json={"name": "Bench", "model_key": "p1s"})
+    assert r.status_code == 201, r.text
+    forecast = client.get(f"{api}/orders/{oid}/forecast").json()
+    assert (forecast["reference"], forecast["state"]) == ("Q-1", "no_due_date")
+    assert forecast["plates_to_release"] == 4 and forecast["finish"]
+    assert client.get(f"{api}/jobs").json() == []
+    assert client.get(f"{api}/orders/{oid}/forecast?strategy=nope").status_code == 400
+
     assert client.post(f"{api}/orders/{oid}/release").status_code == 409
     assert client.post(f"{api}/orders/{oid}/status", json={"status": "open"}).status_code == 200
     released = client.post(f"{api}/orders/{oid}/release").json()
@@ -549,7 +560,9 @@ def test_products_orders_and_quotes_over_http(client: TestClient) -> None:  # no
     assert client.get(f"{api}/orders/{oid}").json()["progress"]["parts"] == 20
     client.post(f"{api}/orders/{oid}/status", json={"status": "cancelled"})
     assert client.get(f"{api}/jobs").json()[0]["status"] == "cancelled"
+    assert client.get(f"{api}/orders/{oid}/forecast").status_code == 409
     assert client.delete(f"{api}/orders/{oid}").status_code == 204
+    assert client.get(f"{api}/orders/{oid}/forecast").status_code == 404
     assert client.get(f"{api}/orders/{oid}").status_code == 404
     assert client.get(f"{api}/orders/{oid}/quote.html").status_code == 404
     assert client.get(f"{api}/orders").json() == []
