@@ -13,7 +13,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db.models import Printer, PrintRun
+from ..db.models import Event, Printer, PrintRun
 from ..services import events, inventory, orders
 from ..services import jobs as job_svc
 from .status import Activity, Link, PrinterStatus
@@ -55,6 +55,7 @@ def _start_run(s: Session, p: Printer, st: PrinterStatus, now: datetime) -> Prin
     )
     s.add(run)
     s.flush()
+    p.bed_clear = False  # until an operator confirms the plate was removed
     if job is not None:
         job.status = "printing"
         if job.order is not None:
@@ -138,6 +139,26 @@ def _finish_run(
         orders.refresh_status(s, job.order)
 
 
+def _plate_of_this_print_was_cleared(s: Session, p: Printer, task_name: str | None) -> bool:
+    """Whether the last thing an operator said about this bed is that the plate of the print
+    the printer still reports as finished was taken off."""
+    if not p.bed_clear or not task_name:
+        return False
+    last = s.scalar(
+        select(Event)
+        .where(
+            Event.printer_id == p.id,
+            Event.kind.in_(("printer.bed_cleared", "printer.bed_occupied")),
+        )
+        .order_by(Event.id.desc())
+    )
+    return (
+        last is not None
+        and last.kind == "printer.bed_cleared"
+        and (last.data or {}).get("task_name") == task_name
+    )
+
+
 def record_transition(
     s: Session,
     before: PrinterStatus | None,
@@ -169,6 +190,17 @@ def record_transition(
     if after.link != Link.ONLINE:
         return  # activity is unknown while disconnected; runs stay open until it is back
 
+    # A simulator says what it is in its reports, and the first report arrives after the
+    # connection is up: mark the "connected" event that was written a moment ago.
+    if after.simulated and before is not None and not before.simulated:
+        connected = s.scalar(
+            select(Event)
+            .where(Event.printer_id == p.id, Event.kind == "printer.online")
+            .order_by(Event.id.desc())
+        )
+        if connected is not None and not (connected.data or {}).get("simulated"):
+            connected.data = {**(connected.data or {}), "simulated": True}
+
     run = open_run(s, p.id)
     act = after.activity
     prev_act = before.activity if before and before.link == Link.ONLINE else None
@@ -193,6 +225,17 @@ def record_transition(
                     printer_id=p.id,
                 )
             run = None
+
+    # First sight of a printer that sits on a finished print Print Farm OS did not record:
+    # its plate is presumably still on the bed. (A print it did record already cleared the
+    # flag when it started, and an operator may have confirmed the plate since.)
+    if prev_act is None and run is None and act in (Activity.FINISHED, Activity.FAILED):
+        last = s.scalar(
+            select(PrintRun).where(PrintRun.printer_id == p.id).order_by(PrintRun.id.desc())
+        )
+        unrecorded = last is None or (after.task_name or "") != last.task_name
+        if unrecorded and not _plate_of_this_print_was_cleared(s, p, after.task_name):
+            p.bed_clear = False
 
     if act in ACTIVE:
         if (

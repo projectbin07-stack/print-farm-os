@@ -9,6 +9,7 @@ import {
   isoToLocalInput,
   localInputToIso,
   parseOptionalNumber,
+  safeFilename,
 } from './format';
 
 describe('formatDuration', () => {
@@ -70,5 +71,14 @@ describe('misc', () => {
     expect(parseOptionalNumber('')).toBeNull();
     expect(parseOptionalNumber(' 12.5 ')).toBe(12.5);
     expect(parseOptionalNumber('abc')).toBeNull();
+  });
+  it('makes a printer name safe inside a file name', () => {
+    expect(safeFilename('P1S-1')).toBe('P1S-1');
+    expect(safeFilename('  Rack 2 / "left"  ')).toBe('Rack 2 - -left');
+    expect(safeFilename('a:b*c?d<e>f|g\\h')).toBe('a-b-c-d-e-f-g-h');
+    expect(safeFilename('..')).toBe('printer');
+    expect(safeFilename('', 'unnamed')).toBe('unnamed');
+    expect(safeFilename('x'.repeat(200))).toHaveLength(80);
+    expect(safeFilename('tab\tand\nnewline')).toBe('tab-and-newline');
   });
 });

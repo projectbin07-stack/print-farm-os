@@ -81,6 +81,10 @@ async def test_print_lifecycle_is_recorded(tmp_path: Path) -> None:
             messages.append(q.get_nowait())
         assert any('"type": "status"' in m for m in messages)
         assert any('"type": "event"' in m for m in messages)
+        # The first print occupied the bed: open browsers are told to fetch the printer again.
+        assert f'{{"type": "printer.changed", "printer_id": {pid}}}' in messages
+        with db.session() as s:
+            assert printers.get(s, pid).bed_clear is False
     finally:
         await hub.stop()
         await farm.stop()

@@ -55,6 +55,11 @@ class Settings:
         """Pinned TLS certificate fingerprints of printers (trust on first use)."""
         return self.data_dir / "trust"
 
+    @property
+    def backup_dir(self) -> Path:
+        """Database snapshots taken automatically before a schema migration."""
+        return self.data_dir / "backups"
+
     def ensure_dirs(self) -> None:
         for d in (self.data_dir, self.files_dir, self.log_dir, self.trust_dir):
             d.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,8 @@
 """Install a built wheel into a fresh venv, start the server and check it answers.
 
 Usage: python scripts/smoke_test.py dist/print_farm_os-*.whl
-Checks: the CLI runs, migrations apply, /api/v1/health answers, the web interface is served.
+Checks: the CLI runs with all its commands, migrations apply, /api/v1/health answers, the web
+interface is served, and a backup is written.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ def main() -> int:
         subprocess.run([py, "-m", "pip", "install", "-q", wheel], check=True)
         exe = bindir / ("print-farm-os.exe" if os.name == "nt" else "print-farm-os")
         subprocess.run([exe, "--version"], check=True)
+        for command in ("validate", "replay", "backup", "restore", "demo"):
+            subprocess.run([exe, command, "--help"], check=True, stdout=subprocess.DEVNULL)
         data = root / "data"
         subprocess.run([exe, "migrate", "--data-dir", str(data)], check=True)
         server = subprocess.Popen(
@@ -52,6 +55,10 @@ def main() -> int:
         finally:
             server.terminate()
             server.wait(10)
+        backup = root / "backup.zip"
+        subprocess.run([exe, "backup", "--data-dir", str(data), "--out", str(backup)], check=True)
+        assert backup.stat().st_size > 0, "no backup written"
+        print("backup written")
     return 0
 
 

@@ -13,7 +13,7 @@ import { SIGNING_HELP } from '../components/PrinterCard';
 import { Skeleton, SkeletonRows } from '../components/Skeleton';
 import { Table } from '../components/Table';
 import { useToast } from '../components/Toast';
-import { printerState } from '../lib/status';
+import { bedState, printerState } from '../lib/status';
 import { usePrinters, useRegistryPrinters } from '../lib/usePrinters';
 import { PrinterForm, type PrinterPrefill } from './PrinterForm';
 
@@ -240,7 +240,14 @@ export function PrintersPage() {
                     <div className="cell-sub">{p.model_name}</div>
                   </td>
                   <td>
-                    <StatusPill status={printerState(p.status)} title={p.status?.link_detail ?? undefined} />
+                    <div className="row tight">
+                      <StatusPill status={printerState(p.status)} title={p.status?.link_detail ?? undefined} />
+                      {bedState(p) === 'occupied' && (
+                        <Tag tone="warn" title="A finished print has not been confirmed as removed. Confirm it on the printer's page or the To do list.">
+                          plate on bed
+                        </Tag>
+                      )}
+                    </div>
                   </td>
                   <td className="small">
                     {p.connection_kind === 'manual' ? (

@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { AmsTray, Printer, PrinterStatus } from '../api/types';
 import { formatDuration, formatEta, formatTempPair } from '../lib/format';
-import { needsAttention, printerState } from '../lib/status';
+import { printerNeedsAttention, printerState } from '../lib/status';
+import { BedControl } from './BedControl';
 import { Button } from './Button';
 import { useConfirm } from './Dialog';
 import { Icon } from './Icon';
@@ -63,7 +64,7 @@ export function Trays({ status }: { status: PrinterStatus }) {
 }
 
 /** Explains a non-online link and offers the fix where there is one. */
-export function LinkNotice({ printer, status, onChanged }: { printer: Printer; status: PrinterStatus; onChanged?: () => void }) {
+export function LinkNotice({ printer, status, onChanged }: { printer: Printer; status: PrinterStatus; onChanged?: () => void | Promise<void> }) {
   const confirm = useConfirm();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -96,7 +97,7 @@ export function LinkNotice({ printer, status, onChanged }: { printer: Printer; s
     try {
       const r = await api.del<{ cleared: boolean }>(`/printers/${printer.id}/trust`);
       toast.ok(r.cleared ? 'Pinned certificate forgotten; reconnecting.' : 'No pinned certificate was stored.');
-      onChanged?.();
+      void onChanged?.();
     } catch (e) {
       toast.error(e);
     } finally {
@@ -234,10 +235,10 @@ export function TelemetryStats({ status }: { status: PrinterStatus }) {
   );
 }
 
-export function PrinterCard({ printer, onChanged }: { printer: Printer; onChanged?: () => void }) {
+export function PrinterCard({ printer, onChanged }: { printer: Printer; onChanged?: () => void | Promise<void> }) {
   const status = printer.status;
   const state = printerState(status);
-  const attention = needsAttention(status);
+  const attention = printerNeedsAttention(printer);
   const online = status?.link === 'online';
   const showJob = online && status && status.activity !== 'idle';
   const cardTone = state.tone === 'bad' ? 'bad' : attention ? 'warn' : undefined;
@@ -288,6 +289,7 @@ export function PrinterCard({ printer, onChanged }: { printer: Printer; onChange
           </>
         )}
         {!status && <div className="small faint">No status yet.</div>}
+        <BedControl printer={printer} onChanged={onChanged} />
       </div>
       <div className="pcard-foot">
         <PrinterActions printer={printer} status={status} />

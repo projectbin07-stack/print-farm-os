@@ -14,6 +14,7 @@ import { ProgressBar } from '../components/ProgressBar';
 import { SkeletonRows } from '../components/Skeleton';
 import { Swatch } from '../components/Swatch';
 import { Table } from '../components/Table';
+import { Thumb } from '../components/Thumb';
 import { useToast } from '../components/Toast';
 import { parseSpool } from '../lib/color';
 import { formatDateTime, formatDuration, isoToLocalInput, localInputToIso, parseOptionalNumber } from '../lib/format';
@@ -279,6 +280,11 @@ export function QueuePage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Job | null>(null);
   const [fileId, setFileId] = useState<number | null>(null);
+  // ?job=N (from the To do list) marks that job's row and scrolls it into view.
+  const focusParam = params.get('job');
+  const focusJob = focusParam != null && /^\d+$/.test(focusParam) ? Number(focusParam) : null;
+  const focusRow = useRef<HTMLTableRowElement>(null);
+  const scrolledTo = useRef<number | null>(null);
 
   useEffect(() => {
     if (params.get('new')) {
@@ -303,6 +309,12 @@ export function QueuePage() {
     return c;
   }, [jobs.data]);
   const rows = (jobs.data ?? []).filter((j) => filter === 'all' || j.status === filter);
+  const focusVisible = focusJob != null && rows.some((j) => j.id === focusJob);
+  useEffect(() => {
+    if (!focusVisible || scrolledTo.current === focusJob) return;
+    scrolledTo.current = focusJob;
+    focusRow.current?.scrollIntoView({ block: 'center' });
+  }, [focusVisible, focusJob]);
 
   async function cancel(j: Job) {
     if (!(await confirm({ title: `Cancel ${j.name}?`, body: 'Remaining copies are no longer planned. Copies already printed stay recorded.', confirmLabel: 'Cancel job', danger: true }))) return;
@@ -375,11 +387,16 @@ export function QueuePage() {
               {rows.map((j) => {
                 const overdue = j.due_at && j.status !== 'done' && j.status !== 'cancelled' && new Date(j.due_at) < new Date();
                 return (
-                  <tr key={j.id}>
+                  <tr key={j.id} ref={j.id === focusJob ? focusRow : undefined} className={j.id === focusJob ? 'selected' : undefined} aria-current={j.id === focusJob ? 'true' : undefined}>
                     <td className="num">{j.priority}</td>
                     <td>
-                      <div className="cell-title">{j.name}</div>
-                      <div className="cell-sub">{j.file_name ?? 'no file'}{j.printer_models.length ? ` · ${j.printer_models.join(', ')} only` : ''}</div>
+                      <div className="cell-thumb">
+                        <Thumb fileId={j.file_id} available={j.has_thumbnail} alt={`Plate preview of ${j.name}`} />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="cell-title">{j.name}</div>
+                          <div className="cell-sub">{j.file_name ?? 'no file'}{j.printer_models.length ? ` · ${j.printer_models.join(', ')} only` : ''}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>{j.materials.length > 0 ? (
                       <Materials list={j.materials} />

@@ -77,6 +77,30 @@ def test_model_restriction_and_due_dates(s: Session) -> None:
     assert [a["printer_id"] for a in out["assignments"]] == [a1]
 
 
+def test_the_search_reports_how_it_ended_and_stops_at_its_time_limit(s: Session) -> None:
+    add_printer(s, name="P1S")
+    add_printer(s, name="A1", model_key="a1")
+    for i in range(6):
+        job(s, f"j{i}", 30 + 10 * i, ["PLA"], copies=3, due_at=T0 + timedelta(hours=2 + i))
+
+    greedy = planning.plan(s, {}, T0, iterations=0)
+    assert greedy["search"] is None
+
+    full = planning.plan(s, {}, T0, iterations=40)
+    assert full["search"]["stopped_by"] == "iterations"
+    assert full["search"]["iterations"] == full["search"]["requested"] == 40
+    assert full["objective"]["total"] <= full["objective"]["before_search"]
+
+    # A limit that has passed before the first candidate is timed: the greedy plan comes back.
+    cut = planning.plan(s, {}, T0, iterations=20000, time_limit_s=1e-9)
+    assert cut["search"]["stopped_by"] == "time"
+    assert cut["search"]["iterations"] < 20000
+    assert len(cut["assignments"]) == len(greedy["assignments"]) == 18
+
+    with pytest.raises(ServiceError, match="time limit"):
+        planning.plan(s, {}, T0, time_limit_s=0)
+
+
 def test_needs_a_printer(s: Session) -> None:
     with pytest.raises(ServiceError, match="add a printer"):
         planning.plan(s, {}, T0)
@@ -85,3 +109,25 @@ def test_needs_a_printer(s: Session) -> None:
 def test_spool_text() -> None:
     assert planning.spool_text("pla  silk:#aabbcc") == "PLA SILK:#AABBCC"
     assert planning.spool_text("PETG") == "PETG"
+
+
+def test_a_plate_change_is_planned_only_while_the_bed_is_not_clear(s: Session) -> None:
+    from print_farm_os.services import printers as printer_svc
+
+    pid = add_printer(s, name="P", connection_kind="bambu-lan", host="h", serial="SERIAL0009")
+    bench = add_printer(s, name="Bench", model_key="a1", connection_kind="manual")
+    job(s, "clip", 60, ["PLA:#161616"])
+    done = {pid: PrinterStatus(pid, link=Link.ONLINE, activity=Activity.FINISHED)}
+
+    state = planning.build_input(s, done, T0).initial
+    assert state["P"].plate_on_bed is False and state["Bench"].plate_on_bed is False
+
+    printer_svc.set_bed_clear(s, pid, False)
+    printer_svc.set_bed_clear(s, bench, False)
+    state = planning.build_input(s, done, T0).initial
+    assert state["P"].plate_on_bed is True and state["Bench"].plate_on_bed is True
+
+    # While printing there is always a plate, whatever the flag says.
+    printer_svc.set_bed_clear(s, pid, True)
+    busy = {pid: PrinterStatus(pid, link=Link.ONLINE, activity=Activity.PRINTING, remaining_min=10)}
+    assert planning.build_input(s, busy, T0).initial["P"].plate_on_bed is True

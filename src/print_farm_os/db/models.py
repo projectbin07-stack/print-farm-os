@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
@@ -66,6 +67,9 @@ class Printer(Base):
     # Hours printed before Print Farm OS started counting, for maintenance intervals.
     base_print_hours: Mapped[float] = mapped_column(Float, default=0.0)
     notes: Mapped[str] = mapped_column(Text, default="")
+    # False from the moment a print starts until an operator confirms the plate was removed.
+    # Printers report "finished" until their next print; they cannot tell that the bed is clear.
+    bed_clear: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     runs: Mapped[list[PrintRun]] = relationship(back_populates="printer")
@@ -112,7 +116,37 @@ class PrintFile(Base):
     printer_model: Mapped[str | None] = mapped_column(String(32), default=None)
     analysis: Mapped[dict[str, Any] | None] = mapped_column(default=None)
     analysis_error: Mapped[str | None] = mapped_column(Text, default=None)
+    # Whether a plate preview image was found in the file: None until it has been looked for.
+    thumbnail: Mapped[bool | None] = mapped_column(Boolean, default=None)
     uploaded_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Product(Base):
+    """Something the farm sells: one plate (a file or a manual estimate) yields N parts."""
+
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sku: Mapped[str | None] = mapped_column(String(48), unique=True, default=None)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(Text, default="")
+    file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("print_files.id", ondelete="SET NULL"), default=None
+    )
+    # Sellable parts one printed plate yields.
+    parts_per_plate: Mapped[int] = mapped_column(Integer, default=1)
+    # Per plate; override the file's figures, or stand in for them when there is no file.
+    print_time_min: Mapped[float | None] = mapped_column(Float, default=None)
+    filament_g: Mapped[float | None] = mapped_column(Float, default=None)
+    materials: Mapped[list[Any]] = mapped_column(default=list)
+    printer_models: Mapped[list[Any]] = mapped_column(default=list)
+    # Net selling price of one part.
+    unit_price: Mapped[float | None] = mapped_column(Float, default=None)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    file: Mapped[PrintFile | None] = relationship()
 
 
 class Customer(Base):
@@ -133,15 +167,44 @@ class Order(Base):
     customer_id: Mapped[int | None] = mapped_column(
         ForeignKey("customers.id", ondelete="SET NULL"), default=None
     )
-    # open -> in_production -> ready -> shipped; or cancelled
+    # quote -> open -> in_production -> ready -> shipped; or cancelled
     status: Mapped[str] = mapped_column(String(16), default="open")
     due_at: Mapped[datetime | None] = mapped_column(default=None)
+    # Agreed net total. None: the total is the sum of the order lines.
     price: Mapped[float | None] = mapped_column(Float, default=None)
+    # Tax rate applied to this order, in percent. None: the farm setting at the time of asking.
+    tax_pct: Mapped[float | None] = mapped_column(Float, default=None)
+    # How long a quote stands.
+    valid_until: Mapped[datetime | None] = mapped_column(default=None)
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     customer: Mapped[Customer | None] = relationship()
     jobs: Mapped[list[Job]] = relationship(back_populates="order")
+    lines: Mapped[list[OrderLine]] = relationship(
+        back_populates="order", order_by="OrderLine.position", cascade="all, delete-orphan"
+    )
+
+
+class OrderLine(Base):
+    """A quantity of one product (or a free-text charge) on an order."""
+
+    __tablename__ = "order_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"))
+    product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("products.id", ondelete="SET NULL"), default=None
+    )
+    description: Mapped[str] = mapped_column(String(255), default="")
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    # Net price of one unit. None: not priced yet.
+    unit_price: Mapped[float | None] = mapped_column(Float, default=None)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+    order: Mapped[Order] = relationship(back_populates="lines")
+    product: Mapped[Product | None] = relationship()
+    jobs: Mapped[list[Job]] = relationship(back_populates="order_line")
 
 
 class Job(Base):
@@ -155,6 +218,12 @@ class Job(Base):
     order_id: Mapped[int | None] = mapped_column(
         ForeignKey("orders.id", ondelete="SET NULL"), default=None
     )
+    # The order line this job produces parts for, when it was released from an order.
+    order_line_id: Mapped[int | None] = mapped_column(
+        ForeignKey("order_lines.id", ondelete="SET NULL"), default=None
+    )
+    # Sellable parts each copy (plate) yields; copied from the product when the job is created.
+    parts_per_plate: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     copies: Mapped[int] = mapped_column(Integer, default=1)
     copies_done: Mapped[int] = mapped_column(Integer, default=0)
     priority: Mapped[int] = mapped_column(Integer, default=0)
@@ -173,6 +242,7 @@ class Job(Base):
 
     file: Mapped[PrintFile | None] = relationship()
     order: Mapped[Order | None] = relationship(back_populates="jobs")
+    order_line: Mapped[OrderLine | None] = relationship(back_populates="jobs")
 
 
 class PrintRun(Base):

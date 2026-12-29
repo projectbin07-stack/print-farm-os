@@ -207,3 +207,28 @@ def test_webhook_receives_warning_events(client: TestClient) -> None:
         assert [e["kind"] for e in got] == ["printer.trust_cleared"]  # info events not sent
     finally:
         server.shutdown()
+
+
+def test_a_change_is_committed_before_its_response_is_sent(tmp_path: Path) -> None:
+    """A client that acts on "200" at once must find its own change in the database."""
+    import sqlite3
+
+    settings = Settings(data_dir=tmp_path, secret_backend="memory", connect_printers=False)
+    app = create_app(settings, secrets=MemorySecretStore())
+    seen: list[int] = []
+
+    async def watching(scope, receive, send):  # type: ignore[no-untyped-def]
+        async def checked_send(message):  # type: ignore[no-untyped-def]
+            if message["type"] == "http.response.start" and scope["method"] == "POST":
+                # What another connection can read at the moment the answer starts.
+                con = sqlite3.connect(settings.db_path)
+                seen.append(con.execute("SELECT count(*) FROM orders").fetchone()[0])
+                con.close()
+            await send(message)
+
+        await app(scope, receive, checked_send if scope["type"] == "http" else send)
+
+    with TestClient(watching) as c:
+        assert c.post("/api/v1/orders", json={"reference": "SO-1"}).status_code == 201
+        assert c.post("/api/v1/orders", json={"reference": "SO-1"}).status_code == 409
+    assert seen == [1, 1]

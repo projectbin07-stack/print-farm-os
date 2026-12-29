@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { PrinterStatus } from '../api/types';
-import { JOB_LABELS, labelOf, levelLabel, needsAttention, printerState } from './status';
+import {
+  bedState,
+  isReady,
+  JOB_LABELS,
+  labelOf,
+  levelLabel,
+  needsAttention,
+  printerNeedsAttention,
+  printerState,
+} from './status';
 import { barColor, parseSpool, textOn } from './color';
 
 function status(over: Partial<PrinterStatus>): PrinterStatus {
@@ -38,6 +47,60 @@ describe('needsAttention', () => {
     expect(needsAttention(status({ activity: 'printing' }))).toBe(false);
     expect(needsAttention(status({ link: 'disabled' }))).toBe(false);
     expect(needsAttention(status({ link: 'connecting' }))).toBe(false);
+  });
+});
+
+describe('bed state', () => {
+  const printer = (bed_clear: boolean | undefined, over: Partial<PrinterStatus> | null = {}, enabled = true) => ({
+    bed_clear,
+    enabled,
+    status: over === null ? null : status(over),
+  });
+  it('is in use while a print is being prepared, printing or paused', () => {
+    expect(bedState(printer(false, { activity: 'printing' }))).toBe('in_use');
+    expect(bedState(printer(false, { activity: 'preparing' }))).toBe('in_use');
+    expect(bedState(printer(false, { activity: 'paused' }))).toBe('in_use');
+  });
+  it('follows the operator confirmation once the print has ended', () => {
+    expect(bedState(printer(false, { activity: 'finished' }))).toBe('occupied');
+    expect(bedState(printer(false, { activity: 'failed' }))).toBe('occupied');
+    expect(bedState(printer(false, { activity: 'idle' }))).toBe('occupied');
+    expect(bedState(printer(true, { activity: 'finished' }))).toBe('clear');
+    // a manual printer has no status at all
+    expect(bedState(printer(false, null))).toBe('occupied');
+    expect(bedState(printer(true, null))).toBe('clear');
+  });
+  it('is unknown when the server does not say, or the printer is disabled', () => {
+    expect(bedState(printer(undefined, { activity: 'finished' }))).toBe('unknown');
+    expect(bedState(printer(false, { activity: 'finished' }, false))).toBe('unknown');
+  });
+  it('flags a plate to clear, and stops once it is confirmed cleared', () => {
+    expect(printerNeedsAttention(printer(false, { activity: 'finished' }))).toBe(true);
+    expect(printerNeedsAttention(printer(true, { activity: 'finished' }))).toBe(false);
+    expect(printerNeedsAttention(printer(true, { activity: 'failed' }))).toBe(false);
+    expect(printerNeedsAttention(printer(false, { activity: 'idle' }))).toBe(true);
+    expect(printerNeedsAttention(printer(false, { activity: 'printing' }))).toBe(false);
+  });
+  it('still flags connection problems, pauses and errors', () => {
+    expect(printerNeedsAttention(printer(true, { link: 'offline' }))).toBe(true);
+    expect(printerNeedsAttention(printer(false, { activity: 'paused' }))).toBe(true);
+    expect(printerNeedsAttention(printer(true, { errors: [{ code: '1', message: 'x', severity: 'error' }] }))).toBe(true);
+    expect(printerNeedsAttention(printer(true, { link: 'connecting' }))).toBe(false);
+  });
+  it('falls back to the status when the bed state is unknown', () => {
+    expect(printerNeedsAttention(printer(undefined, { activity: 'finished' }))).toBe(true);
+    expect(printerNeedsAttention(printer(undefined, { activity: 'idle' }))).toBe(false);
+  });
+  it('counts a printer as ready only when it is online with a clear bed', () => {
+    expect(isReady(printer(true, { activity: 'idle' }))).toBe(true);
+    expect(isReady(printer(true, { activity: 'finished' }))).toBe(true);
+    expect(isReady(printer(false, { activity: 'finished' }))).toBe(false);
+    expect(isReady(printer(false, { activity: 'printing' }))).toBe(false);
+    expect(isReady(printer(true, { link: 'offline', activity: 'idle' }))).toBe(false);
+    expect(isReady(printer(true, { errors: [{ code: '1', message: 'x', severity: 'error' }] }))).toBe(false);
+    expect(isReady(printer(undefined, { activity: 'idle' }))).toBe(true);
+    expect(isReady(printer(undefined, { activity: 'finished' }))).toBe(false);
+    expect(isReady(printer(true, null))).toBe(false);
   });
 });
 

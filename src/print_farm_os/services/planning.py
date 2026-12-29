@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -19,6 +19,10 @@ from . import settings as settings_svc
 from .registry import printer_spec
 
 ACTIVE = (Activity.PREPARING, Activity.PRINTING, Activity.PAUSED)
+
+# How long the plan's search may run by default. A request is answered in about this long
+# however long the queue is; the plan is the best one found by then.
+SEARCH_TIME_LIMIT_S = 5.0
 
 
 @dataclass
@@ -49,7 +53,7 @@ def _printer_state(p: Printer, status: PrinterStatus | None, notes: list[str]) -
     if not p.enabled:
         return pp.PrinterState(offline=True)
     if p.connection_kind == "manual":
-        return pp.PrinterState()
+        return pp.PrinterState(plate_on_bed=not p.bed_clear)
     if status is None or status.link != Link.ONLINE:
         notes.append(f"{p.name}: not connected, planned as offline")
         return pp.PrinterState(offline=True)
@@ -61,9 +65,8 @@ def _printer_state(p: Printer, status: PrinterStatus | None, notes: list[str]) -
         if status.activity == Activity.PAUSED:
             notes.append(f"{p.name}: paused; planned as if it resumes now")
         return pp.PrinterState(available_at_min=max(0.0, remaining), plate_on_bed=True)
-    if status.activity in (Activity.FINISHED, Activity.FAILED):
-        return pp.PrinterState(plate_on_bed=True)
-    return pp.PrinterState()
+    # Not printing: the plate is on the bed until an operator has confirmed it was removed.
+    return pp.PrinterState(plate_on_bed=not p.bed_clear)
 
 
 def _planner_job(job: Job, copies: int, now: datetime) -> pp.Job:
@@ -111,7 +114,14 @@ def _replace(job: pp.Job, **changes: Any) -> pp.Job:
     return dataclasses.replace(job, **changes)
 
 
-def build_input(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime) -> PlanInput:
+def build_input(
+    s: Session,
+    statuses: Mapping[int, PrinterStatus],
+    now: datetime,
+    copy_cap: Callable[[int], int] | None = None,
+) -> PlanInput:
+    """The planner's view of the farm. ``copy_cap`` (job id -> copies) limits how many copies
+    of a job are planned."""
     fs = settings_svc.get(s)
     notes: list[str] = []
     printers: list[pp.Printer] = []
@@ -161,6 +171,8 @@ def build_input(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime
         copies = job_svc.remaining_copies(job) - printing.get(job.id, 0)
         if copies <= 0:
             continue
+        if copy_cap is not None:
+            copies = min(copies, max(1, copy_cap(job.id)))
         try:
             pj = _planner_job(job, copies, now)
         except (ServiceError, pp.JobError) as exc:
@@ -189,6 +201,24 @@ def build_input(s: Session, statuses: Mapping[int, PrinterStatus], now: datetime
     )
 
 
+def _reasons(s: Session, job_id: int | None, reasons: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The planner's reasons per printer, in this app's words.
+
+    The planner words a model restriction as "sliced for X". When the restriction comes from
+    the job's own list of allowed models, that is what the operator should read.
+    """
+    job = s.get(Job, job_id) if job_id is not None else None
+    if job is None or not job.printer_models:
+        return reasons
+    return {
+        printer: [
+            "limited to" + r[len("sliced for") :] if r.startswith("sliced for") else r
+            for r in items
+        ]
+        for printer, items in reasons.items()
+    }
+
+
 def plan(
     s: Session,
     statuses: Mapping[int, PrinterStatus],
@@ -196,24 +226,44 @@ def plan(
     *,
     strategy: str = "fill",
     iterations: int = 300,
+    time_limit_s: float | None = SEARCH_TIME_LIMIT_S,
     seed: int = 1,
+    copy_cap: Callable[[int], int] | None = None,
 ) -> dict[str, Any]:
+    """Plan the queue on the live farm.
+
+    The search that improves the greedy plan times every candidate by simulating the whole
+    queue, so one iteration costs more the longer the queue is. ``time_limit_s`` stops it
+    after that long with the best plan found so far (``None``: run every iteration).
+
+    ``copy_cap`` (job id -> copies) plans at most that many copies of a job; the work list
+    uses it to plan only what can start now (see ``tasks.next_prints``).
+    """
     if strategy not in pp.STRATEGIES:
         raise ServiceError(f"strategy must be one of {', '.join(pp.STRATEGIES)}")
-    inp = build_input(s, statuses, now)
+    if time_limit_s is not None and time_limit_s <= 0:
+        raise ServiceError("the search time limit must be more than 0 seconds")
+    inp = build_input(s, statuses, now, copy_cap)
     # The planner works in naive local minutes from the start.
     start = now.astimezone().replace(tzinfo=None, second=0, microsecond=0)
     schedule = pp.plan(inp.fleet, inp.jobs, start, strategy=strategy, initial=inp.initial)
     objective_before = pp.evaluate(schedule).total
+    search: dict[str, Any] | None = None
     if iterations > 0 and schedule.assignments:
         result = pp.improve(
             inp.fleet,
             inp.jobs,
             start,
             schedule,
-            config=pp.SearchConfig(iterations=iterations, seed=seed),
+            config=pp.SearchConfig(iterations=iterations, time_limit_s=time_limit_s, seed=seed),
         )
         schedule = result.schedule
+        search = {
+            "iterations": result.iterations,
+            "requested": iterations,
+            "stopped_by": result.stopped_by,
+            "seconds": round(result.seconds, 3),
+        }
     metrics = pp.compute_metrics(schedule)
     objective = pp.evaluate(schedule)
     base = now.replace(second=0, microsecond=0)
@@ -249,7 +299,7 @@ def plan(
             {
                 "job_id": inp.job_ids.get(u.job.name),
                 "job": u.job.name.split(" ", 1)[1],
-                "reasons": u.reasons,
+                "reasons": _reasons(s, inp.job_ids.get(u.job.name), u.reasons),
             }
             for u in schedule.unscheduled
         ],
@@ -265,4 +315,5 @@ def plan(
             "wait_off_hours_min": metrics.wait_off_hours_min,
         },
         "objective": {"before_search": objective_before, "total": objective.total},
+        "search": search,
     }

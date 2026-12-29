@@ -19,7 +19,7 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
 def test_migrate_creates_the_database(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["migrate", "--data-dir", str(tmp_path)]) == 0
     assert (tmp_path / "printfarm.db").exists()
-    assert "schema revision 0001" in capsys.readouterr().out
+    assert "schema revision 0002" in capsys.readouterr().out
 
 
 def test_discover_with_nothing_on_the_network(capsys: pytest.CaptureFixture[str]) -> None:

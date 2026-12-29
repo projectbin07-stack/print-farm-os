@@ -18,7 +18,7 @@ from ..services import events as event_svc
 from ..services import maintenance
 from ..services.registry import has_chamber_sensor
 from .bambu.client import BambuConnection
-from .notify import WebhookNotifier
+from .notify import NotifyConfig, WebhookNotifier, send_test
 from .recorder import record_transition
 from .status import Link, PrinterStatus, StatusDelta
 from .trust import TrustStore
@@ -70,8 +70,8 @@ class LiveHub:
         self._pending: dict[int, asyncio.TimerHandle] = {}
         self._maintenance_task: asyncio.Task[None] | None = None
         self._connect_enabled = True
-        self._webhook_url = ""
-        self.notifier = WebhookNotifier(lambda: self._webhook_url)
+        self._notify = NotifyConfig()
+        self.notifier = WebhookNotifier(lambda: self._notify)
         event_svc.listeners.append(self._on_event)
 
     # -- lifecycle ----------------------------------------------------------------------------
@@ -102,11 +102,31 @@ class LiveHub:
         await asyncio.to_thread(self.notifier.close)
 
     def refresh_settings(self) -> None:
-        """Re-read settings the hub uses (the webhook URL); called after they change."""
+        """Re-read settings the hub uses (notifications); called after they change."""
         from ..services import settings as settings_svc
 
         with self.db.session() as s:
-            self._webhook_url = settings_svc.get(s).webhook_url
+            fs = settings_svc.get(s)
+        self._notify = NotifyConfig(
+            url=fs.webhook_url,
+            format=fs.webhook_format,
+            min_level=fs.notify_min_level,
+            kinds=tuple(fs.notify_kinds),
+        )
+
+    async def test_notification(self) -> dict[str, Any]:
+        """Send a test message with the saved notification settings."""
+        cfg = self._notify
+        result = await asyncio.to_thread(send_test, cfg)
+        return {**result, "format": cfg.format}
+
+    @property
+    def notify_config(self) -> NotifyConfig:
+        return self._notify
+
+    def printer_changed(self, printer_id: int) -> None:
+        """Tell clients that a printer row changed (for example its bed state)."""
+        self._broadcast({"type": "printer.changed", "printer_id": printer_id})
 
     def _initial_status(self, p: Printer) -> PrinterStatus:
         if not self._connect_enabled and p.connection_kind != "manual":
@@ -211,8 +231,14 @@ class LiveHub:
         stop_requested = stop_at is not None and time.monotonic() - stop_at < STOP_WINDOW_S
         try:
             with self.db.session() as s:
+                printer = s.get(Printer, after.printer_id)
+                bed_before = printer.bed_clear if printer is not None else None
                 record_transition(s, before, after, self._clock(), stop_requested=stop_requested)
+                bed_changed = printer is not None and printer.bed_clear != bed_before
             self._recorded[after.printer_id] = after
+            if bed_changed:
+                # A print started (or a finished one was first seen): the bed is occupied.
+                self.printer_changed(after.printer_id)
             if stop_requested and after.activity.value in ("failed", "idle", "finished"):
                 self._stop_sent.pop(after.printer_id, None)
         except Exception:
@@ -247,6 +273,10 @@ class LiveHub:
     def signing_required(self, printer_id: int) -> bool | None:
         conn = self._connections.get(printer_id)
         return getattr(conn, "signing_required", None)
+
+    def connection(self, printer_id: int) -> Connection | None:
+        """The live connection of a printer, if it has one (read by the diagnostics endpoint)."""
+        return self._connections.get(printer_id)
 
     # -- subscribers --------------------------------------------------------------------------
 

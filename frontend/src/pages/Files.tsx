@@ -13,6 +13,7 @@ import { ProgressBar } from '../components/ProgressBar';
 import { Skeleton, SkeletonRows } from '../components/Skeleton';
 import { Swatch } from '../components/Swatch';
 import { Table } from '../components/Table';
+import { Thumb } from '../components/Thumb';
 import { useToast } from '../components/Toast';
 import { formatBytes, formatDateTime, formatDuration, formatGrams } from '../lib/format';
 import { useApi } from '../lib/useApi';
@@ -138,6 +139,14 @@ function FileDetail({ id, onClose, onDeleted }: { id: number; onClose: () => voi
               Analysis failed: <span className="mono">{f.analysis_error}</span>
             </div>
           )}
+          <figure className="file-preview">
+            <Thumb fileId={f.id} available={f.thumbnail} alt={`Plate preview of ${f.filename}`} size="lg" />
+            <figcaption className="small faint">
+              {f.thumbnail
+                ? 'Plate preview stored in the file by the slicer.'
+                : 'No plate preview: the slicer stores one in sliced .gcode.3mf files.'}
+            </figcaption>
+          </figure>
           <dl className="kv">
             <dt>Kind</dt>
             <dd>{f.kind}</dd>
@@ -342,11 +351,16 @@ export function FilesPage() {
                 return (
                   <tr key={f.id} className={selected === f.id ? 'clickable selected' : 'clickable'} onClick={() => setSelected(f.id)}>
                     <td>
-                      <div className="cell-title ellipsis" style={{ maxWidth: 280 }} title={f.filename}>{f.filename}</div>
-                      <div className="cell-sub">
-                        {formatDateTime(f.uploaded_at)}
-                        {f.analysis_error && <> · <span style={{ color: 'var(--bad)' }}>analysis failed</span></>}
-                        {!sliced && f.verdict && <> · stl-doctor: <Tag tone={verdictTone(f.verdict)}>{f.verdict}</Tag></>}
+                      <div className="cell-thumb">
+                        <Thumb fileId={f.id} available={f.thumbnail} alt={`Plate preview of ${f.filename}`} />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="cell-title ellipsis" style={{ maxWidth: 280 }} title={f.filename}>{f.filename}</div>
+                          <div className="cell-sub">
+                            {formatDateTime(f.uploaded_at)}
+                            {f.analysis_error && <> · <span style={{ color: 'var(--bad)' }}>analysis failed</span></>}
+                            {!sliced && f.verdict && <> · stl-doctor: <Tag tone={verdictTone(f.verdict)}>{f.verdict}</Tag></>}
+                          </div>
+                        </div>
                       </div>
                     </td>
                     <td><Tag>{f.kind}</Tag></td>
