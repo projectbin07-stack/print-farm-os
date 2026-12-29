@@ -20,6 +20,10 @@ from .registry import printer_spec
 
 ACTIVE = (Activity.PREPARING, Activity.PRINTING, Activity.PAUSED)
 
+# How long the plan's search may run by default. A request is answered in about this long
+# however long the queue is; the plan is the best one found by then.
+SEARCH_TIME_LIMIT_S = 5.0
+
 
 @dataclass
 class PlanInput:
@@ -222,30 +226,44 @@ def plan(
     *,
     strategy: str = "fill",
     iterations: int = 300,
+    time_limit_s: float | None = SEARCH_TIME_LIMIT_S,
     seed: int = 1,
     copy_cap: Callable[[int], int] | None = None,
 ) -> dict[str, Any]:
     """Plan the queue on the live farm.
+
+    The search that improves the greedy plan times every candidate by simulating the whole
+    queue, so one iteration costs more the longer the queue is. ``time_limit_s`` stops it
+    after that long with the best plan found so far (``None``: run every iteration).
 
     ``copy_cap`` (job id -> copies) plans at most that many copies of a job; the work list
     uses it to plan only what can start now (see ``tasks.next_prints``).
     """
     if strategy not in pp.STRATEGIES:
         raise ServiceError(f"strategy must be one of {', '.join(pp.STRATEGIES)}")
+    if time_limit_s is not None and time_limit_s <= 0:
+        raise ServiceError("the search time limit must be more than 0 seconds")
     inp = build_input(s, statuses, now, copy_cap)
     # The planner works in naive local minutes from the start.
     start = now.astimezone().replace(tzinfo=None, second=0, microsecond=0)
     schedule = pp.plan(inp.fleet, inp.jobs, start, strategy=strategy, initial=inp.initial)
     objective_before = pp.evaluate(schedule).total
+    search: dict[str, Any] | None = None
     if iterations > 0 and schedule.assignments:
         result = pp.improve(
             inp.fleet,
             inp.jobs,
             start,
             schedule,
-            config=pp.SearchConfig(iterations=iterations, seed=seed),
+            config=pp.SearchConfig(iterations=iterations, time_limit_s=time_limit_s, seed=seed),
         )
         schedule = result.schedule
+        search = {
+            "iterations": result.iterations,
+            "requested": iterations,
+            "stopped_by": result.stopped_by,
+            "seconds": round(result.seconds, 3),
+        }
     metrics = pp.compute_metrics(schedule)
     objective = pp.evaluate(schedule)
     base = now.replace(second=0, microsecond=0)
@@ -297,4 +315,5 @@ def plan(
             "wait_off_hours_min": metrics.wait_off_hours_min,
         },
         "objective": {"before_search": objective_before, "total": objective.total},
+        "search": search,
     }

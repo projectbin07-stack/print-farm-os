@@ -3334,6 +3334,13 @@
       "title": "Iterations",
       "default": 300
      },
+     "time_limit_s": {
+      "type": "number",
+      "maximum": 120.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Time Limit S",
+      "default": 5.0
+     },
      "seed": {
       "type": "integer",
       "title": "Seed",

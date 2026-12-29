@@ -451,6 +451,8 @@ export interface Plan {
     wait_off_hours_min: number;
   };
   objective: { before_search: number; total: number };
+  /** The improvement search: null when it did not run (0 iterations or nothing to place). */
+  search: { iterations: number; requested: number; stopped_by: string; seconds: number } | null;
 }
 
 export interface FarmSettings {

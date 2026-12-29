@@ -164,6 +164,7 @@ class AckBody(_Body):
 class PlanBody(_Body):
     strategy: Literal["fill", "edd"] = "fill"
     iterations: int = Field(default=300, ge=0, le=20000)
+    time_limit_s: float = Field(default=5.0, gt=0, le=120)
     seed: int = 1
 
 

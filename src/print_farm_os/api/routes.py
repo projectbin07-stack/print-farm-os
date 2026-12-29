@@ -368,6 +368,7 @@ def make_plan(body: schemas.PlanBody, request: Request, s: Session = DB) -> dict
         now(),
         strategy=body.strategy,
         iterations=body.iterations,
+        time_limit_s=body.time_limit_s,
         seed=body.seed,
     )
 

@@ -203,6 +203,12 @@ export function PlanPage() {
                 )}
                 <div className="small faint" style={{ marginTop: 12 }}>
                   Objective {plan.objective.before_search.toFixed(1)} → {plan.objective.total.toFixed(1)} after search (lower is better).
+                  {plan.search?.stopped_by === 'time' && (
+                    <>
+                      {' '}
+                      The search stopped at its time limit after {plan.search.iterations} of {plan.search.requested} iterations; this is the best plan it had found.
+                    </>
+                  )}
                 </div>
               </div>
             </section>

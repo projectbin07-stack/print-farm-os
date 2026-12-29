@@ -77,6 +77,30 @@ def test_model_restriction_and_due_dates(s: Session) -> None:
     assert [a["printer_id"] for a in out["assignments"]] == [a1]
 
 
+def test_the_search_reports_how_it_ended_and_stops_at_its_time_limit(s: Session) -> None:
+    add_printer(s, name="P1S")
+    add_printer(s, name="A1", model_key="a1")
+    for i in range(6):
+        job(s, f"j{i}", 30 + 10 * i, ["PLA"], copies=3, due_at=T0 + timedelta(hours=2 + i))
+
+    greedy = planning.plan(s, {}, T0, iterations=0)
+    assert greedy["search"] is None
+
+    full = planning.plan(s, {}, T0, iterations=40)
+    assert full["search"]["stopped_by"] == "iterations"
+    assert full["search"]["iterations"] == full["search"]["requested"] == 40
+    assert full["objective"]["total"] <= full["objective"]["before_search"]
+
+    # A limit that has passed before the first candidate is timed: the greedy plan comes back.
+    cut = planning.plan(s, {}, T0, iterations=20000, time_limit_s=1e-9)
+    assert cut["search"]["stopped_by"] == "time"
+    assert cut["search"]["iterations"] < 20000
+    assert len(cut["assignments"]) == len(greedy["assignments"]) == 18
+
+    with pytest.raises(ServiceError, match="time limit"):
+        planning.plan(s, {}, T0, time_limit_s=0)
+
+
 def test_needs_a_printer(s: Session) -> None:
     with pytest.raises(ServiceError, match="add a printer"):
         planning.plan(s, {}, T0)

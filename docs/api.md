@@ -58,6 +58,13 @@ The plan lists `assignments` (printer, job, copy, setup/start/end times, materia
 `busy_until` for printers that are printing, `unscheduled` jobs with each printer's reasons,
 `skipped` jobs (for example a job with no material), `notes` and `metrics`.
 
+The greedy plan is then improved by a search, which times every candidate by simulating the
+whole queue. `iterations` (default 300) is how many candidates it tries and `time_limit_s`
+(default 5, at most 120) is how long it may take; `search` in the answer says how many
+iterations ran and whether it stopped at `iterations` or at `time`. A plan cut short by the time
+limit is still a complete plan, and with a long queue it can differ between runs and machines.
+`"iterations": 0` returns the greedy plan alone.
+
 ## The operator's work list: `GET /tasks`
 
 What a person at the farm should do next, most urgent first. It is computed from the live
