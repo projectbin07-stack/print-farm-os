@@ -65,6 +65,15 @@ iterations ran and whether it stopped at `iterations` or at `time`. A plan cut s
 limit is still a complete plan, and with a long queue it can differ between runs and machines.
 `"iterations": 0` returns the greedy plan alone.
 
+`deliveries` says, for every accepted order with work left and every loose job with a due date,
+when its last plate ends in this plan: `finish`, `due_at`, `late_min` (minutes after the due
+date, negative when early) and `state` (`late`, `on_time`, `no_due_date` or `unknown`). A plate
+that is printing now counts with the end its printer reports. `finish` is given only when every
+plate still to print is planned or printing; otherwise it is `null`, the state is `unknown` and
+`problems` says what is missing (a line that is not released, plates no printer can take, a job
+without a print time). It is the end of printing, not of packing or shipping. Late deliveries
+come first.
+
 ## The operator's work list: `GET /tasks`
 
 What a person at the farm should do next, most urgent first. It is computed from the live

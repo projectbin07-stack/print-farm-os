@@ -8,7 +8,9 @@ import { Field } from '../components/Field';
 import { Gantt } from '../components/Gantt';
 import { Icon } from '../components/Icon';
 import { Skeleton } from '../components/Skeleton';
+import { Table } from '../components/Table';
 import { useToast } from '../components/Toast';
+import { deliverySummary, deliveryVerdict, deliveryWork } from '../lib/deliveries';
 import { formatDateTime, formatDuration, formatPct } from '../lib/format';
 import { usePrinters } from '../lib/usePrinters';
 import { SEND_FROM_STUDIO } from './Queue';
@@ -47,6 +49,7 @@ export function PlanPage() {
   }
 
   const now = plan ? Date.parse(plan.generated_at) : Date.now();
+  const deliveries = plan?.deliveries ?? [];
   const rows =
     printers?.map((p) => ({
       id: p.id,
@@ -155,6 +158,49 @@ export function PlanPage() {
               )}
             </div>
           </section>
+
+          {deliveries.length > 0 && (
+            <section className="card" aria-label="Deliveries">
+              <div className="card-head">
+                <h3>Deliveries</h3>
+                <span className="small faint">{deliverySummary(deliveries)}</span>
+              </div>
+              <Table label="Deliveries" minWidth={760}>
+                <thead>
+                  <tr>
+                    <th>Order or job</th>
+                    <th>Due</th>
+                    <th>Last plate ends</th>
+                    <th>Against the due date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deliveries.map((d) => {
+                    const verdict = deliveryVerdict(d);
+                    return (
+                      <tr key={`${d.kind}-${d.id}`}>
+                        <td>
+                          <div className="cell-title">{d.kind === 'order' ? <Link to={`/orders/${d.id}`}>{d.name}</Link> : d.name}</div>
+                          <div className="cell-sub">{[d.customer, deliveryWork(d)].filter(Boolean).join(' · ') || (d.kind === 'job' ? 'job' : '')}</div>
+                        </td>
+                        <td className="small nowrap">{formatDateTime(d.due_at) ?? <span className="faint">none</span>}</td>
+                        <td className="small nowrap">{formatDateTime(d.finish) ?? <span className="faint">not known</span>}</td>
+                        <td>
+                          <span className="tag" data-tone={verdict.tone}>{verdict.text}</span>
+                          {d.problems.map((p) => (
+                            <div key={p} className="cell-sub">{p}</div>
+                          ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+              <div className="card-body xs faint">
+                From this plan: when the last plate of each accepted order ends, not when it is packed or shipped. A forecast is given only when every plate still to print is planned or printing.
+              </div>
+            </section>
+          )}
 
           <div className="grid-2">
             <section className="card" aria-label="Unscheduled jobs">

@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { deliverySummary, deliveryVerdict, deliveryWork } from './deliveries';
+
+describe('deliveryVerdict', () => {
+  it('says how late or how much time is to spare', () => {
+    expect(deliveryVerdict({ state: 'late', late_min: 300 })).toEqual({ tone: 'bad', text: 'late by 5 h 00 min' });
+    expect(deliveryVerdict({ state: 'on_time', late_min: -1500 })).toEqual({ tone: 'ok', text: '1 d 1 h to spare' });
+    expect(deliveryVerdict({ state: 'on_time', late_min: 0 })).toEqual({ tone: 'ok', text: 'just in time' });
+  });
+
+  it('never calls an incomplete forecast on time', () => {
+    expect(deliveryVerdict({ state: 'unknown', late_min: null })).toEqual({ tone: 'warn', text: 'not fully planned' });
+    expect(deliveryVerdict({ state: 'no_due_date', late_min: null })).toEqual({ tone: 'neutral', text: 'no due date' });
+    // A state a newer server adds is shown as not known, not as fine.
+    expect(deliveryVerdict({ state: 'something_new' as never, late_min: null }).tone).toBe('warn');
+  });
+});
+
+describe('deliverySummary', () => {
+  it('counts what matters, worst first', () => {
+    const states = ['late', 'on_time', 'unknown', 'late', 'no_due_date', 'on_time', 'on_time'] as const;
+    expect(deliverySummary(states.map((state) => ({ state })))).toBe('2 late, 1 not fully planned, 3 on time');
+    expect(deliverySummary([{ state: 'on_time' }])).toBe('1 on time');
+    expect(deliverySummary([{ state: 'no_due_date' }])).toBe('');
+    expect(deliverySummary([])).toBe('');
+  });
+});
+
+describe('deliveryWork', () => {
+  it('lists planned and running plates', () => {
+    expect(deliveryWork({ plates_planned: 3, plates_printing: 1 })).toBe('3 plates planned, 1 printing now');
+    expect(deliveryWork({ plates_planned: 1, plates_printing: 0 })).toBe('1 plate planned');
+    expect(deliveryWork({ plates_planned: 0, plates_printing: 2 })).toBe('2 printing now');
+    expect(deliveryWork({ plates_planned: 0, plates_printing: 0 })).toBe('');
+  });
+});

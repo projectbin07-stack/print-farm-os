@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-29
+
+### Added
+
+- **Delivery forecast in the plan.** For every accepted order with work left, and every
+  loose job with a due date, the plan says when its last plate ends and compares that with
+  the due date: late by how much, or how much time is to spare. Late deliveries come first.
+  A plate that is printing now counts with the end its printer reports.
+- A forecast is made only from the whole of the work: when a line is not released, a plate
+  cannot be scheduled or a job has no print time, the delivery is shown as "not fully
+  planned" with the reason, and never as on time.
+- `POST /plan` returns the same as `deliveries`.
+
+The forecast is the end of printing according to the plan, not of packing or shipping, and
+it is as good as the print times and the reported time left it is made from.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added

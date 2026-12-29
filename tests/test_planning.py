@@ -131,3 +131,124 @@ def test_a_plate_change_is_planned_only_while_the_bed_is_not_clear(s: Session) -
     printer_svc.set_bed_clear(s, pid, True)
     busy = {pid: PrinterStatus(pid, link=Link.ONLINE, activity=Activity.PRINTING, remaining_min=10)}
     assert planning.build_input(s, busy, T0).initial["P"].plate_on_bed is True
+
+
+def test_deliveries_say_when_each_order_ends_against_its_due_date(s: Session) -> None:
+    from print_farm_os.db.models import PrintRun
+    from print_farm_os.services import orders
+    from print_farm_os.services import products as product_svc
+
+    busy = add_printer(s, name="Busy", connection_kind="bambu-lan", host="h", serial="SERIAL0001")
+    add_printer(s, name="Bench", model_key="a1", connection_kind="manual")
+    statuses = {
+        busy: PrinterStatus(
+            busy,
+            link=Link.ONLINE,
+            activity=Activity.PRINTING,
+            remaining_min=90,
+            ams=(AmsUnit(0, trays=(AmsTray(0, 0, "PLA", "#161616", 50),)),),
+        )
+    }
+
+    def product(name: str, models: list[str]) -> int:
+        data = product_svc.ProductInput(
+            name=name,
+            print_time_min=60,
+            filament_g=10,
+            materials=["PLA:#161616"],
+            printer_models=models,
+            unit_price=1,
+        )
+        return product_svc.create(s, data).id
+
+    # The farm has no A1 mini, so nothing can print the vent.
+    clip, vent = product("Clip", []), product("Vent", ["a1-mini"])
+
+    def order(reference: str, product_id: int, due: timedelta | None, **kw: object) -> int:
+        data = orders.OrderInput(
+            reference=reference,
+            status="open",
+            due_at=T0 + due if due is not None else None,
+            lines=[orders.LineInput(2, product_id=product_id)],
+            **kw,  # type: ignore[arg-type]
+        )
+        return orders.create(s, data).id
+
+    early = order("SO-EARLY", clip, timedelta(days=30))
+    late = order("SO-LATE", clip, timedelta(minutes=30))  # two one-hour plates: cannot be met
+    open_end = order("SO-NODUE", clip, None)
+    order("SO-WAITING", clip, timedelta(days=30))  # accepted, not released
+    stuck = order("SO-STUCK", vent, timedelta(days=30))
+    quote = orders.create(
+        s,
+        orders.OrderInput(
+            reference="Q-1", status="quote", lines=[orders.LineInput(2, product_id=clip)]
+        ),
+    ).id
+    for o in (early, late, open_end, stuck):
+        orders.release(s, o)
+    # A loose job that is printing now on the busy printer, due in an hour; one without a
+    # due date, which is no delivery.
+    running = job(s, "urgent jig", 120, ["PLA:#161616"], due_at=T0 + timedelta(minutes=60))
+    s.add(PrintRun(printer_id=busy, job_id=running, outcome="running", started_at=T0))
+    job_svc.get(s, running).status = "printing"
+    job(s, "whenever", 30, ["PLA:#161616"])
+    s.flush()
+
+    out = planning.plan(s, statuses, T0, iterations=0)
+    by_name = {d["name"]: d for d in out["deliveries"]}
+    assert set(by_name) == {
+        "SO-EARLY",
+        "SO-LATE",
+        "SO-NODUE",
+        "SO-WAITING",
+        "SO-STUCK",
+        "urgent jig",
+    }
+    assert quote not in [d["id"] for d in out["deliveries"] if d["kind"] == "order"]
+
+    def last_end(order_id: int) -> datetime:
+        ids = {j.id for j in orders.get(s, order_id).jobs}
+        return max(
+            datetime.fromisoformat(a["end"]) for a in out["assignments"] if a["job_id"] in ids
+        )
+
+    ok = by_name["SO-EARLY"]
+    assert (ok["kind"], ok["state"], ok["plates_planned"], ok["problems"]) == (
+        "order",
+        "on_time",
+        2,
+        [],
+    )
+    assert datetime.fromisoformat(ok["finish"]) == last_end(early)
+    assert ok["late_min"] == (last_end(early) - (T0 + timedelta(days=30))).total_seconds() / 60
+    assert ok["late_min"] < 0
+
+    bad = by_name["SO-LATE"]
+    assert bad["state"] == "late" and bad["late_min"] > 0
+    assert datetime.fromisoformat(bad["finish"]) == last_end(late)
+    assert by_name["SO-NODUE"]["state"] == "no_due_date"
+    assert by_name["SO-NODUE"]["finish"] and by_name["SO-NODUE"]["late_min"] is None
+
+    # Nothing is forecast from part of the work.
+    w = by_name["SO-WAITING"]
+    assert (w["state"], w["finish"], w["late_min"]) == ("unknown", None, None)
+    assert w["problems"] == ["Clip is not released to the queue"]
+    st = by_name["SO-STUCK"]
+    assert (st["state"], st["finish"]) == ("unknown", None)
+    assert st["problems"] == ["2 plates of Vent: no printer can take it"]
+
+    # The print on the bed counts: it ends when the printer says, 30 minutes after it is due.
+    jig = by_name["urgent jig"]
+    assert (jig["kind"], jig["plates_planned"], jig["plates_printing"]) == ("job", 0, 1)
+    assert datetime.fromisoformat(jig["finish"]) == T0 + timedelta(minutes=90)
+    assert (jig["state"], jig["late_min"]) == ("late", 30.0)
+
+    # Late first (the latest first), then what cannot be forecast, then on time.
+    states = [d["state"] for d in out["deliveries"]]
+    assert states == sorted(states, key=["late", "unknown", "on_time", "no_due_date"].index)
+    lates = [d["late_min"] for d in out["deliveries"] if d["state"] == "late"]
+    assert lates == sorted(lates, reverse=True)
+
+    # The work list's short plan makes no forecast.
+    assert planning.plan(s, statuses, T0, iterations=0, copy_cap=lambda _: 1)["deliveries"] == []
