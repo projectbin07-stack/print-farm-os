@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-29
+
+### Added
+
+- **"When would this be ready?" for a quote or an order.** `GET /orders/{id}/forecast` and a
+  Delivery forecast card on the order page plan the queue as it is now with the plates the
+  order still needs added, and say when its last plate would end, against the date the
+  customer asked for. For a quote it is the date that can be promised today. Nothing is
+  queued or changed by asking.
+- When a date cannot be given, the forecast says why: a product without a print time, a
+  product that no longer exists, or plates no printer can take, with each printer's reason.
+
+The forecast uses the planner's greedy plan, without the search the Plan page runs. Other
+quotes and orders that are not released are not part of it, so accepting them later can
+move the date. It is the end of printing, not of packing or shipping.
+
+### Changed
+
+- The plan's delivery forecast and the order forecast share one calculation.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

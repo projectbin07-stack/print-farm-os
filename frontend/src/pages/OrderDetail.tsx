@@ -9,6 +9,7 @@ import { Empty } from '../components/Empty';
 import { Field } from '../components/Field';
 import { Icon } from '../components/Icon';
 import { Na } from '../components/Na';
+import { OrderForecast } from '../components/OrderForecast';
 import { Pill, StatusPill, Tag } from '../components/Pill';
 import { ProgressBar } from '../components/ProgressBar';
 import { Skeleton, SkeletonRows } from '../components/Skeleton';
@@ -903,6 +904,10 @@ function OrderDetail({ oid }: { oid: number }) {
             )}
           </div>
         </section>
+
+        {['quote', 'open', 'in_production'].includes(order.status) && (unreleasedPlates > 0 || orderJobs.some((j) => j.status === 'queued' || j.status === 'printing')) && (
+          <OrderForecast orderId={order.id} isQuote={isQuote} dirty={dirty} />
+        )}
 
         <section className="card" aria-label="Details">
           <div className="card-head">

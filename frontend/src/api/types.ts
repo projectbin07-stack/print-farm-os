@@ -476,6 +476,29 @@ export interface PlanDelivery {
   problems: string[];
 }
 
+/** GET /orders/{id}/forecast: the order planned as if its unreleased plates were queued now. */
+export interface OrderForecast {
+  order_id: number;
+  reference: string;
+  status: string;
+  generated_at: string;
+  planner: string;
+  strategy: string;
+  due_at: string | null;
+  /** When the last plate ends; null when a date cannot be given (see problems). */
+  finish: string | null;
+  late_min: number | null;
+  state: PlanDelivery['state'];
+  plates_queued: number;
+  plates_printing: number;
+  /** Plates the forecast added for lines that are not in the queue. */
+  plates_to_release: number;
+  problems: string[];
+  /** Product name -> printer -> why it cannot print there. */
+  reasons: Record<string, Record<string, string[]>>;
+  notes: string[];
+}
+
 export interface Plan {
   generated_at: string;
   planner: string;

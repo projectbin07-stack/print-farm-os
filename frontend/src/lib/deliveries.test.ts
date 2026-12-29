@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deliverySummary, deliveryVerdict, deliveryWork } from './deliveries';
+import { deliverySummary, deliveryVerdict, deliveryWork, forecastWork } from './deliveries';
 
 describe('deliveryVerdict', () => {
   it('says how late or how much time is to spare', () => {
@@ -32,5 +32,14 @@ describe('deliveryWork', () => {
     expect(deliveryWork({ plates_planned: 1, plates_printing: 0 })).toBe('1 plate planned');
     expect(deliveryWork({ plates_planned: 0, plates_printing: 2 })).toBe('2 printing now');
     expect(deliveryWork({ plates_planned: 0, plates_printing: 0 })).toBe('');
+  });
+});
+
+describe('forecastWork', () => {
+  it('says what the forecast is made from', () => {
+    expect(forecastWork({ plates_to_release: 4, plates_queued: 2, plates_printing: 1 })).toBe('4 plates not released yet, 2 in the queue, 1 printing now');
+    expect(forecastWork({ plates_to_release: 1, plates_queued: 0, plates_printing: 0 })).toBe('1 plate not released yet');
+    expect(forecastWork({ plates_to_release: 0, plates_queued: 1, plates_printing: 0 })).toBe('1 plate in the queue');
+    expect(forecastWork({ plates_to_release: 0, plates_queued: 0, plates_printing: 0 })).toBe('');
   });
 });

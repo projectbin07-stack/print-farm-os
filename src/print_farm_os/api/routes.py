@@ -559,6 +559,18 @@ def release_order(order_id: int, s: Session = DB) -> dict[str, Any]:
     return orders.to_dict(s, orders.release(s, order_id))
 
 
+@router.get("/orders/{order_id}/forecast", tags=["orders"])
+def forecast_order(
+    order_id: int, request: Request, strategy: str = "fill", s: Session = DB
+) -> dict[str, Any]:
+    """When the order's last plate would end if the plates it still needs were released
+    now, from a plan of the current queue with them added. Nothing is written. Works for
+    a quote: it is the date that can be promised today."""
+    return planning.order_forecast(
+        s, state(request).hub.statuses(), now(), order_id, strategy=strategy
+    )
+
+
 @router.get("/orders/{order_id}/quote.html", tags=["orders"], response_class=HTMLResponse)
 def order_document(order_id: int, s: Session = DB) -> HTMLResponse:
     """A printable quote (while the order is a quote) or order confirmation."""

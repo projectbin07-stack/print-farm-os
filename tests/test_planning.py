@@ -252,3 +252,90 @@ def test_deliveries_say_when_each_order_ends_against_its_due_date(s: Session) ->
 
     # The work list's short plan makes no forecast.
     assert planning.plan(s, statuses, T0, iterations=0, copy_cap=lambda _: 1)["deliveries"] == []
+
+
+def test_an_order_is_forecast_as_if_it_were_released_now(s: Session) -> None:
+    from print_farm_os.db.models import Job
+    from print_farm_os.services import Conflict, orders
+    from print_farm_os.services import products as product_svc
+
+    add_printer(s, name="Bench", model_key="a1", connection_kind="manual")
+
+    def product(name: str, **kw: object) -> int:
+        data = product_svc.ProductInput(name=name, unit_price=1, **kw)  # type: ignore[arg-type]
+        return product_svc.create(s, data).id
+
+    clip = product("Clip", print_time_min=60, filament_g=10, materials=["PLA:#161616"])
+    vent = product("Vent", print_time_min=60, materials=["PLA:#161616"], printer_models=["a1-mini"])
+    untimed = product("Sketch")
+
+    def order(reference: str, status: str, lines: list[tuple[int, int]], **kw: object) -> int:
+        data = orders.OrderInput(
+            reference=reference,
+            status=status,
+            lines=[orders.LineInput(q, product_id=p) for q, p in lines],
+            **kw,  # type: ignore[arg-type]
+        )
+        return orders.create(s, data).id
+
+    # Three one-hour plates with a higher priority are queued on the only printer.
+    job(s, "backlog", 60, ["PLA:#161616"], copies=3, priority=5)
+
+    # A quote: its two plates run after the backlog. Nothing is written by asking.
+    quote = order("Q-7", "quote", [(2, clip)], due_at=T0 + timedelta(days=2))
+    jobs_before = s.query(Job).count()
+    out = planning.order_forecast(s, {}, T0, quote)
+    assert s.query(Job).count() == jobs_before and orders.get(s, quote).status == "quote"
+    assert (out["reference"], out["status"], out["state"]) == ("Q-7", "quote", "on_time")
+    assert (out["plates_queued"], out["plates_printing"], out["plates_to_release"]) == (0, 0, 2)
+    assert out["problems"] == [] and out["reasons"] == {}
+    finish = datetime.fromisoformat(out["finish"])
+    # It waits for the backlog: five hours of printing on one printer, plus plate changes.
+    assert finish >= T0 + timedelta(hours=5)
+    assert out["late_min"] == (finish - (T0 + timedelta(days=2))).total_seconds() / 60
+
+    # A due date that cannot be met is late by the right amount.
+    rush = order("Q-8", "quote", [(2, clip)], due_at=T0 + timedelta(hours=1))
+    out = planning.order_forecast(s, {}, T0, rush)
+    assert out["state"] == "late" and out["late_min"] > 0
+
+    # Partly released: the queued plates and the plates still to release both count.
+    part = order("SO-9", "open", [(1, clip)])
+    orders.release(s, part)
+    o = orders.get(s, part)
+    orders.update(
+        s,
+        part,
+        orders.OrderInput(
+            reference="SO-9",
+            status="open",
+            lines=[
+                orders.LineInput(1, product_id=clip, id=o.lines[0].id),
+                orders.LineInput(3, product_id=clip),
+            ],
+        ),
+    )
+    out = planning.order_forecast(s, {}, T0, part)
+    assert (out["plates_queued"], out["plates_to_release"]) == (1, 3)
+    assert out["state"] == "no_due_date" and out["finish"] and out["late_min"] is None
+
+    # What cannot be planned gives no date, and says why.
+    stuck = order("Q-10", "quote", [(1, clip), (2, vent), (1, untimed)])
+    out = planning.order_forecast(s, {}, T0, stuck)
+    assert (out["state"], out["finish"], out["late_min"]) == ("unknown", None, None)
+    assert out["problems"] == [
+        "Sketch cannot be planned: no print time: upload a sliced file or set print_time_min",
+        "2 plates of Vent: no printer can take it",
+    ]
+    assert list(out["reasons"]) == ["Vent"] and "Bench" in out["reasons"]["Vent"]
+
+    # Nothing to forecast.
+    done = order("SO-11", "open", [(1, clip)])
+    orders.set_status(s, done, "cancelled")
+    with pytest.raises(Conflict, match="cancelled"):
+        planning.order_forecast(s, {}, T0, done)
+    empty = order("SO-12", "open", [])
+    with pytest.raises(Conflict, match="nothing left to print"):
+        planning.order_forecast(s, {}, T0, empty)
+    with pytest.raises(ServiceError, match="strategy"):
+        planning.order_forecast(s, {}, T0, quote, strategy="nope")
