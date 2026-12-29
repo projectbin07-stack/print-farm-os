@@ -394,3 +394,79 @@ def test_a_plate_printing_on_a_disconnected_printer_has_no_known_end(s: Session)
         1,
         1,
     )
+
+
+def test_an_order_forecast_says_whether_the_stock_covers_the_filament(s: Session) -> None:
+    from print_farm_os.services import inventory, orders
+    from print_farm_os.services import products as product_svc
+
+    add_printer(s, name="Bench", model_key="a1", connection_kind="manual")
+    inventory.create(
+        s,
+        inventory.SpoolInput(
+            material="PLA", color_hex="#161616", color_name="black", remaining_g=500
+        ),
+    )
+
+    def product(name: str, grams: float | None, material: str) -> int:
+        data = product_svc.ProductInput(
+            name=name, print_time_min=60, filament_g=grams, materials=[material], unit_price=1
+        )
+        return product_svc.create(s, data).id
+
+    clip = product("Clip", 100, "PLA:#161616")
+    knob = product("Knob", 50, "PETG:#0A6CFF")
+    mystery = product("Mystery", None, "PLA:#161616")
+
+    def order(reference: str, status: str, lines: list[tuple[int, int]]) -> int:
+        data = orders.OrderInput(
+            reference=reference,
+            status=status,
+            lines=[orders.LineInput(q, product_id=p) for q, p in lines],
+        )
+        return orders.create(s, data).id
+
+    # 300 g of black is already promised: 200 g in the queue, 100 g accepted but not released.
+    job(s, "backlog", 60, ["PLA:#161616"], copies=2, filament_g=100)
+    order("SO-1", "open", [(1, clip)])
+
+    # A quote for 100 g more fits: 400 g needed of 500 g.
+    small = order("Q-1", "quote", [(1, clip)])
+    out = planning.order_forecast(s, {}, T0, small)
+    assert out["filament"] == [
+        {
+            "material": "PLA",
+            "color_hex": "#161616",
+            "color_name": "black",
+            "order_g": 100.0,
+            "needed_g": 400.0,
+            "stock_g": 500.0,
+            "shortfall_g": 0.0,
+        }
+    ]
+    assert out["filament_unknown"] == [] and out["state"] == "no_due_date"
+
+    # A larger quote does not: with the other quote left out, 300 + 300 g against 500 g. No
+    # blue PETG is in stock at all. A product without a filament figure is named.
+    big = order("Q-2", "quote", [(3, clip), (2, knob), (1, mystery)])
+    out = planning.order_forecast(s, {}, T0, big)
+    by_kind = {(f["material"], f["color_hex"]): f for f in out["filament"]}
+    black = by_kind[("PLA", "#161616")]
+    assert (black["order_g"], black["needed_g"], black["shortfall_g"]) == (300.0, 600.0, 100.0)
+    blue = by_kind[("PETG", "#0A6CFF")]
+    assert (blue["order_g"], blue["stock_g"], blue["shortfall_g"]) == (100.0, 0.0, 100.0)
+    assert out["filament_unknown"] == ["Q-2: Mystery"]
+    # The date is a matter of printer time; the filament is reported beside it.
+    assert out["finish"] is not None
+
+    # Once released, the order's own queued plates count as its filament.
+    orders.set_status(s, small, "open")
+    orders.release(s, small)
+    out = planning.order_forecast(s, {}, T0, small)
+    assert [(f["order_g"], f["needed_g"]) for f in out["filament"]] == [(100.0, 400.0)]
+
+    # Asking does not turn a quote into an accepted order for anyone else.
+    assert orders.get(s, big).status == "quote"
+    from print_farm_os.services import materials
+
+    assert materials.requirements(s)["summary"]["shortfall_g"] == 0.0

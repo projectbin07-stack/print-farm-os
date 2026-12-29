@@ -1,6 +1,7 @@
 /** Pure helpers for the plan's delivery forecast (POST /plan, `deliveries`). */
-import type { OrderForecast, PlanDelivery } from '../api/types';
-import { formatDuration } from './format';
+import type { ForecastFilament, OrderForecast, PlanDelivery } from '../api/types';
+import { formatDuration, formatGrams } from './format';
+import { needLabel } from './requirements';
 import type { Tone } from './status';
 
 export interface DeliveryVerdict {
@@ -58,4 +59,24 @@ export function forecastWork(f: Pick<OrderForecast, 'plates_queued' | 'plates_pr
   if (f.plates_queued > 0) parts.push(`${f.plates_to_release > 0 ? f.plates_queued : plates(f.plates_queued)} in the queue`);
   if (f.plates_printing > 0) parts.push(`${f.plates_printing} printing now`);
   return parts.join(', ');
+}
+
+export interface FilamentLine {
+  tone: Tone;
+  text: string;
+}
+
+/**
+ * Whether the stock covers what an order needs of one filament. The shortage is of everything
+ * queued and accepted together with this order, so it is worded as the farm's, not the order's.
+ */
+export function forecastFilament(f: ForecastFilament): FilamentLine {
+  const what = `${needLabel(f)}: this order needs ${formatGrams(f.order_g)}`;
+  if (f.shortfall_g > 0) {
+    return {
+      tone: 'warn',
+      text: `${what}. With the queue and the accepted orders that is ${formatGrams(f.needed_g)} against ${formatGrams(f.stock_g)} in stock: ${formatGrams(f.shortfall_g)} short.`,
+    };
+  }
+  return { tone: 'ok', text: `${what}; ${formatGrams(f.stock_g)} in stock covers everything queued and accepted with it.` };
 }

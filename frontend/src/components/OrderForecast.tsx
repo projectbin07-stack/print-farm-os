@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { OrderForecast as Forecast } from '../api/types';
-import { deliveryVerdict, forecastWork } from '../lib/deliveries';
+import { deliveryVerdict, forecastFilament, forecastWork } from '../lib/deliveries';
 import { formatDateTime } from '../lib/format';
 import { Button } from './Button';
 import { Icon } from './Icon';
@@ -82,6 +82,18 @@ export function OrderForecast({ orderId, isQuote, dirty }: { orderId: number; is
                 </ul>
               </div>
             ))}
+            {(forecast.filament ?? []).map((f) => {
+              const line = forecastFilament(f);
+              return (
+                <div key={`${f.material}-${f.color_hex}`} className="row tight" style={{ alignItems: 'baseline' }}>
+                  <Tag tone={line.tone}>{line.tone === 'ok' ? 'filament in stock' : 'filament short'}</Tag>
+                  <span className="small">{line.text}</span>
+                </div>
+              );
+            })}
+            {(forecast.filament_unknown ?? []).length > 0 && (
+              <div className="small muted">Filament use is not known for: {(forecast.filament_unknown ?? []).join(', ')}. Set it on the product to have it checked against the stock.</div>
+            )}
             {forecast.notes.map((n) => (
               <div key={n} className="small muted">
                 {n}

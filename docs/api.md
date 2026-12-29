@@ -138,7 +138,10 @@ and notes) never appear on it.
 work left. It plans the queue as it is now with the plates the order still needs added (as if
 they were released now) and returns `finish` (when its last plate ends), `due_at`, `late_min`
 and `state`, as in the plan's `deliveries`, with `plates_queued`, `plates_printing` and
-`plates_to_release`. Nothing is written. When a date cannot be given, `finish` is `null`,
+`plates_to_release`. `filament` lists what the order still needs of each polymer and colour
+(`order_g`), with the need of everything queued and accepted including this order (`needed_g`)
+against the stock (`stock_g`, `shortfall_g`); `filament_unknown` names plates whose filament use
+is not known. A shortage does not change `finish`. Nothing is written. When a date cannot be given, `finish` is `null`,
 `problems` says why and `reasons` gives each printer's reason per product. It uses the greedy
 plan (`?strategy=` picks which), and other quotes and unreleased orders are not part of it. An
 order that is ready, shipped or cancelled, or has nothing to print, answers 409.
