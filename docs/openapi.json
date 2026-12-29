@@ -3,7 +3,7 @@
  "info": {
   "title": "Print Farm OS",
   "description": "Local-first print farm management. All endpoints are under /api/v1.",
-  "version": "0.5.0"
+  "version": "0.5.1"
  },
  "paths": {
   "/api/v1/health": {

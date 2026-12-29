@@ -258,13 +258,20 @@ class _Forecast:
         self.unscheduled = {u.job.name for u in schedule.unscheduled}
         self.skipped = {sk["job_id"]: sk["reason"] for sk in inp.skipped}
         by_printer_id = {pid: name for name, pid in inp.printer_ids.items()}
+        # Minutes until each running plate of a job ends, as its printer reports.
         self.running: dict[int, list[float]] = {}
+        # Printers with a running plate of a job whose end nobody can tell: the printer is
+        # not connected (or not in the plan), so it reports no time left.
+        self.blind: dict[int, list[str]] = {}
         for run in s.scalars(select(PrintRun).where(PrintRun.outcome == "running")):
-            if run.job_id:
-                state = inp.initial.get(by_printer_id.get(run.printer_id, ""))
-                self.running.setdefault(run.job_id, []).append(
-                    state.available_at_min if state else 0.0
-                )
+            if not run.job_id:
+                continue
+            name = by_printer_id.get(run.printer_id)
+            state = inp.initial.get(name) if name is not None else None
+            if state is None or state.offline:
+                self.blind.setdefault(run.job_id, []).append(name or run.printer.name)
+            else:
+                self.running.setdefault(run.job_id, []).append(state.available_at_min)
 
     def plates(
         self, key: str, name: str, left: int, printing: list[float]
@@ -282,12 +289,20 @@ class _Forecast:
     def job(self, job: Job) -> tuple[float | None, int, int, list[str]]:
         """(minutes until its last plate ends, plates planned, plates printing, problems)."""
         printing = self.running.get(job.id, [])
+        blind = self.blind.get(job.id, [])
+        on_printers = len(printing) + len(blind)
+        unknown = [
+            f"a plate of {job.name} is printing on {name}, which is not connected: "
+            "when it ends is not known"
+            for name in blind
+        ]
         if job.id in self.skipped:
-            why = [f"{job.name} is not planned: {self.skipped[job.id]}"]
-            return None, 0, len(printing), why
-        left = job_svc.remaining_copies(job)
+            why = [f"{job.name} is not planned: {self.skipped[job.id]}", *unknown]
+            return None, 0, on_printers, why
+        left = job_svc.remaining_copies(job) - len(blind)
         finish, planned, problems = self.plates(_job_key(job), job.name, left, printing)
-        return finish, planned, len(printing), problems
+        problems.extend(unknown)
+        return (None if problems else finish), planned, on_printers, problems
 
     def verdict(
         self, finishes: list[float | None], due_at: datetime | None, problems: list[str]
