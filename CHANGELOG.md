@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-29
+
+### Fixed
+
+- **A forecast no longer counts a plate as finished when nobody knows when it ends.** A
+  plate recorded as printing on a printer that is not connected (or right after a start,
+  before the printers have reported) was counted as ending now, so an order whose last
+  plate was on that printer could be shown as on time. Such a delivery is now "not fully
+  planned", with the printer named. This affected the plan's delivery forecast (0.4.0)
+  and the order forecast (0.5.0).
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

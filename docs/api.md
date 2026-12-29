@@ -68,7 +68,8 @@ limit is still a complete plan, and with a long queue it can differ between runs
 `deliveries` says, for every accepted order with work left and every loose job with a due date,
 when its last plate ends in this plan: `finish`, `due_at`, `late_min` (minutes after the due
 date, negative when early) and `state` (`late`, `on_time`, `no_due_date` or `unknown`). A plate
-that is printing now counts with the end its printer reports. `finish` is given only when every
+that is printing now counts with the end its printer reports; on a printer that is not
+connected that end is not known, and the delivery is `unknown`. `finish` is given only when every
 plate still to print is planned or printing; otherwise it is `null`, the state is `unknown` and
 `problems` says what is missing (a line that is not released, plates no printer can take, a job
 without a print time). It is the end of printing, not of packing or shipping. Late deliveries

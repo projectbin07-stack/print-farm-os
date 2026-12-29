@@ -339,3 +339,58 @@ def test_an_order_is_forecast_as_if_it_were_released_now(s: Session) -> None:
         planning.order_forecast(s, {}, T0, empty)
     with pytest.raises(ServiceError, match="strategy"):
         planning.order_forecast(s, {}, T0, quote, strategy="nope")
+
+
+def test_a_plate_printing_on_a_disconnected_printer_has_no_known_end(s: Session) -> None:
+    from print_farm_os.db.models import PrintRun
+
+    live = add_printer(s, name="Live", connection_kind="bambu-lan", host="h", serial="SERIAL0001")
+    gone = add_printer(s, name="Gone", connection_kind="bambu-lan", host="h", serial="SERIAL0002")
+    printing = PrinterStatus(
+        live,
+        link=Link.ONLINE,
+        activity=Activity.PRINTING,
+        remaining_min=40,
+        ams=(AmsUnit(0, trays=(AmsTray(0, 0, "PLA", "#161616", 50),)),),
+    )
+    due = T0 + timedelta(days=1)
+    seen = job(s, "seen", 60, ["PLA:#161616"], due_at=due)
+    lost = job(s, "lost", 60, ["PLA:#161616"], due_at=due)
+    both = job(s, "both", 60, ["PLA:#161616"], copies=2, due_at=due)
+    for printer, job_id in ((live, seen), (gone, lost)):
+        s.add(PrintRun(printer_id=printer, job_id=job_id, outcome="running", started_at=T0))
+        job_svc.get(s, job_id).status = "printing"
+    s.flush()
+
+    def forecast(statuses: dict[int, PrinterStatus]) -> dict[str, dict[str, object]]:
+        out = planning.plan(s, statuses, T0, iterations=0)
+        return {d["name"]: d for d in out["deliveries"]}
+
+    # Gone reports nothing: its plate is printing, but when it ends is anyone's guess.
+    d = forecast({live: printing, gone: PrinterStatus(gone, link=Link.OFFLINE)})
+    assert (d["seen"]["state"], d["seen"]["plates_printing"]) == ("on_time", 1)
+    assert datetime.fromisoformat(str(d["seen"]["finish"])) == T0 + timedelta(minutes=40)
+    assert (d["lost"]["state"], d["lost"]["finish"], d["lost"]["plates_printing"]) == (
+        "unknown",
+        None,
+        1,
+    )
+    assert d["lost"]["problems"] == [
+        "a plate of lost is printing on Gone, which is not connected: when it ends is not known"
+    ]
+    assert d["both"]["state"] == "on_time" and d["both"]["plates_planned"] == 2
+
+    # Right after a start no printer has reported yet: nothing running has a known end.
+    d = forecast({})
+    assert d["seen"]["state"] == "unknown" and d["lost"]["state"] == "unknown"
+    assert "printing on Live, which is not connected" in str(d["seen"]["problems"])
+
+    # A second plate of the same job on the lost printer: the planned one does not hide it.
+    s.add(PrintRun(printer_id=gone, job_id=both, outcome="running", started_at=T0))
+    s.flush()
+    d = forecast({live: printing, gone: PrinterStatus(gone, link=Link.OFFLINE)})
+    assert (d["both"]["state"], d["both"]["plates_planned"], d["both"]["plates_printing"]) == (
+        "unknown",
+        1,
+        1,
+    )
