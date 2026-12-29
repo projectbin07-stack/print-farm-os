@@ -172,7 +172,7 @@ class ReplayServer:
     async def start(self, port: int = 0) -> int:
         ctx = server_context(self.serial, self._cert_dir, reuse=self._reuse_certificate)
         self._server = await asyncio.start_server(self._broker.handle, self.host, port, ssl=ctx)
-        self.port = self._server.sockets[0].getsockname()[1]
+        self.port = int(self._server.sockets[0].getsockname()[1])
         return self.port
 
     async def stop(self) -> None:

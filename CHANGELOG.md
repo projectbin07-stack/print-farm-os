@@ -91,6 +91,9 @@ printers**: this release adds a read-only check that makes doing so safe
 
 - A job that was cancelled while one of its copies was printing went back to "queued" when
   that copy finished. It now stays cancelled, and the finished copy still counts.
+- A change is committed before the API answers. The answer used to go out first, so a client
+  that acted on it at once (the interface reloading a list, a script making its next call)
+  could read the state from before its own change.
 - The webhook sender stopped for good after a reply that was not HTTP or a URL it could not
   use, and shutting down could hang once 200 events were waiting. Such deliveries now count as
   failed, and the test button reports them instead of answering with a server error.

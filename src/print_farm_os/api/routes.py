@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,8 +14,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import Response
 from starlette.websockets import WebSocketDisconnect
 
 from .. import __version__
@@ -41,7 +44,30 @@ from ..services import settings as settings_svc
 from ..services.registry import model_info, registry
 from . import schemas
 
-router = APIRouter(prefix="/api/v1")
+
+class CommitBeforeAnswering(APIRoute):
+    """Commits the request's database session before its response is sent.
+
+    A dependency's clean-up runs after the response has gone out, so a session committed
+    there lets a client that reacts at once to "200" (the web interface reloading a list,
+    a script making its next call) read the state from before its own change. Committing
+    here also turns a failed commit into an error response instead of a success.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def commit_then_answer(request: Request) -> Response:
+            response = await handle(request)
+            session = getattr(request.state, "db_session", None)
+            if session is not None:
+                await run_in_threadpool(session.commit)
+            return response
+
+        return commit_then_answer
+
+
+router = APIRouter(prefix="/api/v1", route_class=CommitBeforeAnswering)
 
 
 def state(request: Request) -> Any:
@@ -50,6 +76,7 @@ def state(request: Request) -> Any:
 
 def db_session(request: Request) -> Iterator[Session]:
     with state(request).db.session() as s:
+        request.state.db_session = s
         yield s
 
 
