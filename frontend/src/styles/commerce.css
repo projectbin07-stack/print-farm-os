@@ -42,14 +42,22 @@
 .co-table.wide .tbl {
   min-width: 1080px;
 }
+.co-table.compact .tbl {
+  min-width: 520px;
+}
 .co-table td .progress-row {
   min-width: 120px;
 }
 @media (max-width: 720px) {
   .co-table .tbl,
-  .co-table.wide .tbl {
+  .co-table.wide .tbl,
+  .co-table.compact .tbl {
     min-width: 0;
     display: block;
+  }
+  /* Words that repeat what the cell's label already says in the card layout. */
+  .co-table .co-wide-only {
+    display: none;
   }
   .co-table thead {
     position: absolute;
@@ -213,19 +221,31 @@
 
 /* ---------- order detail ---------- */
 
+/* Lines, production and details in the main column, totals and costing beside them. In the
+   document the side column follows the lines, which is where it sits on a narrow screen
+   too, so the reading and tab order is the same at every width. */
 .co-order {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: var(--s4);
   align-items: start;
 }
-.co-order > .stack {
-  gap: var(--s4);
+.co-order > * {
+  grid-column: 1;
   min-width: 0;
+}
+.co-order > .co-side {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  gap: var(--s4);
 }
 @media (max-width: 1100px) {
   .co-order {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .co-order > .co-side {
+    grid-column: 1;
+    grid-row: auto;
   }
 }
 .co-crumb {
@@ -243,7 +263,7 @@
 .co-line-head,
 .co-line-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 88px 116px 116px 30px;
+  grid-template-columns: minmax(0, 1fr) 80px 104px 104px 30px;
   gap: var(--s2);
   align-items: start;
 }
@@ -304,6 +324,13 @@
   padding-top: 6px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.co-line-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-xs);
+  color: var(--bad);
 }
 .co-line-facts {
   display: flex;
@@ -431,11 +458,17 @@
     display: none;
   }
   .co-line-main {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: end;
   }
   .co-line-field.co-desc {
     grid-column: 1 / -1;
+  }
+  .co-line-field.num {
+    text-align: left;
+  }
+  .co-line-main > .btn {
+    justify-self: end;
   }
   .co-line-field > label,
   .co-line-amount > .co-line-label {
@@ -453,7 +486,6 @@
     text-align: left;
   }
   .co-line-amount {
-    grid-column: 1 / 3;
     text-align: left;
     padding-top: 0;
   }

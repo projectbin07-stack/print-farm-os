@@ -13,7 +13,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db.models import Printer, PrintRun
+from ..db.models import Event, Printer, PrintRun
 from ..services import events, inventory, orders
 from ..services import jobs as job_svc
 from .status import Activity, Link, PrinterStatus
@@ -169,6 +169,17 @@ def record_transition(
 
     if after.link != Link.ONLINE:
         return  # activity is unknown while disconnected; runs stay open until it is back
+
+    # A simulator says what it is in its reports, and the first report arrives after the
+    # connection is up: mark the "connected" event that was written a moment ago.
+    if after.simulated and before is not None and not before.simulated:
+        connected = s.scalar(
+            select(Event)
+            .where(Event.printer_id == p.id, Event.kind == "printer.online")
+            .order_by(Event.id.desc())
+        )
+        if connected is not None and not (connected.data or {}).get("simulated"):
+            connected.data = {**(connected.data or {}), "simulated": True}
 
     run = open_run(s, p.id)
     act = after.activity

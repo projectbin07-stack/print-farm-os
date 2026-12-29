@@ -268,3 +268,26 @@ def test_first_sight_of_an_unrecorded_finished_print_marks_the_bed_occupied(s: S
     # ...but a different finished print (made while we were not running) occupies it again.
     record_transition(s, None, st(known, Activity.FINISHED, "printed-while-away"), T0)
     assert bed(s, known) is False
+
+
+def test_a_simulators_connection_is_marked_once_it_says_what_it_is(s: Session) -> None:
+    pid = add_printer(s)
+    other = add_printer(s, name="Real", serial="SERIAL0002")
+    connecting = PrinterStatus(pid, link=Link.CONNECTING)
+    up = PrinterStatus(pid, link=Link.ONLINE)  # connected, no report yet
+    record_transition(s, None, connecting, T0)
+    record_transition(s, connecting, up, T0)
+    record_transition(s, None, PrinterStatus(other, link=Link.ONLINE), T0)
+
+    def connected() -> dict[int, bool]:
+        return {
+            e.printer_id: bool((e.data or {}).get("simulated"))
+            for e in s.scalars(select(Event).where(Event.kind == "printer.online"))
+        }
+
+    assert connected() == {pid: False, other: False}
+    # The first report carries the simulator's mark.
+    record_transition(s, up, st(pid, Activity.IDLE, None, simulated=True), T0)
+    s.flush()
+    s.expire_all()
+    assert connected() == {pid: True, other: False}

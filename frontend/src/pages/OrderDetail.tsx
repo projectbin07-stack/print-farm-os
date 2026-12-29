@@ -30,6 +30,7 @@ import {
   looseJobCount,
   marginPct,
   missingReason,
+  moneyText,
   orderActions,
   orderStatusLabel,
   parseCount,
@@ -65,8 +66,10 @@ interface LineView {
   /** The price the line will have once saved: typed, else the catalogue price. */
   price: number | null;
   amount: number | null;
-  /** In production: the server refuses a new quantity while its plates are queued. */
+  /** Released: the server refuses a new product or quantity once the line has plates. */
   locked: boolean;
+  /** Released and every plate is printed. */
+  finished: boolean;
   /** No job at all points at the line, so it can be taken off the order. */
   removable: boolean;
   perPlate: number | null;
@@ -102,6 +105,7 @@ function viewOf(
     price,
     amount: lineAmount(quantity, price),
     locked,
+    finished: locked && !!saved?.plates && saved.plates_done >= saved.plates,
     removable: !lineHasJobs(line.id, jobs),
     perPlate,
     plates,
@@ -282,7 +286,7 @@ function OrderDetail({ oid }: { oid: number }) {
   function addProduct() {
     const p = products.get(Number(pick));
     if (!p) return;
-    addLine({ product_id: p.id, description: p.name, quantity: '1', unit_price: p.unit_price != null ? String(p.unit_price) : '' }, 'qty');
+    addLine({ product_id: p.id, description: p.name, quantity: '1', unit_price: moneyText(p.unit_price) }, 'qty');
     setPick('');
   }
 
@@ -636,10 +640,14 @@ function OrderDetail({ oid }: { oid: number }) {
                       {v.locked && (
                         <div className="co-line-note" id={`${base}-lock`}>
                           <Icon name="lock" size={12} />
-                          <span>
-                            In production: the quantity is fixed while its plates are queued. To change it, change or cancel its job in the{' '}
-                            <Link to={v.saved?.job_ids.length ? `/queue?job=${v.saved.job_ids[0]}` : '/queue'}>Queue</Link>.
-                          </span>
+                          {v.finished ? (
+                            <span>Printed: the quantity can no longer change. For more parts, add another line.</span>
+                          ) : (
+                            <span>
+                              In production: the quantity is fixed while its plates are queued. To change it, change or cancel its job in the{' '}
+                              <Link to={v.saved?.job_ids.length ? `/queue?job=${v.saved.job_ids[0]}` : '/queue'}>Queue</Link>.
+                            </span>
+                          )}
                         </div>
                       )}
                     </li>

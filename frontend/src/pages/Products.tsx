@@ -27,6 +27,7 @@ import {
   formatUnitCost,
   marginPct,
   missingReason,
+  moneyText,
   parseMoney,
   plateSourceLabel,
   productFormResult,
@@ -351,7 +352,7 @@ function ProductDrawer({
                 size="sm"
                 disabled={suggested == null}
                 title={suggested == null ? 'Available once the product is saved with a print time and a filament weight' : undefined}
-                onClick={() => suggested != null && set('unit_price', String(suggested))}
+                onClick={() => suggested != null && set('unit_price', moneyText(suggested))}
               >
                 Use suggested price
               </Button>
