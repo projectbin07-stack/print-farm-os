@@ -286,6 +286,33 @@ export interface StockRow {
   remaining_g: number;
 }
 
+/** One spool kind the queue or the accepted orders need (GET /inventory/requirements). */
+export interface FilamentNeed {
+  material: string;
+  /** Null when the jobs do not say which colour: any spool of the material will do. */
+  color_hex: string | null;
+  color_name: string;
+  /** Grams for plates in the queue. */
+  queued_g: number;
+  /** Grams for product lines of accepted orders that are not released yet. */
+  unreleased_g: number;
+  needed_g: number;
+  stock_g: number;
+  spools: number;
+  queue_shortfall_g: number;
+  shortfall_g: number;
+  earliest_due: string | null;
+  jobs: { id: number; name: string; order_reference: string | null; plates: number; grams: number }[];
+  orders: { id: number; reference: string; plates: number; grams: number }[];
+}
+
+export interface FilamentRequirements {
+  materials: FilamentNeed[];
+  /** Jobs and order lines whose filament is not known, so they are not in the figures. */
+  unknown: { job_id: number | null; order_id: number | null; name: string; reason: string }[];
+  summary: { needed_g: number; shortfall_g: number; short: number; short_for_queue: number; unknown: number };
+}
+
 export type OrderStatus = 'open' | 'in_production' | 'ready' | 'shipped' | 'cancelled';
 export const ORDER_STATUSES: OrderStatus[] = [
   'open',

@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- **Filament for the queue.** The Inventory page compares the filament the queue and the
+  accepted orders need with what the spools hold, per material and colour: grams for the
+  plates still to print, grams for order lines that are not released yet, the stock, and what
+  is short. A need that names no colour is met from what the coloured needs leave of that
+  material. Jobs without a filament weight or a material are listed as not counted rather
+  than counted as zero. `GET /inventory/requirements` returns the same figures.
+- **A "filament short" task on the work list** when the queue itself needs more of a filament
+  than is in stock, with how much is missing and which jobs need it. Order lines that are not
+  released yet do not raise it; they show as a warning on the Inventory page.
+
+The figures count whole plates still to print: a plate that is printing is counted in full
+until it ends, and stock is what the inventory says the spools hold.
+
 ## [0.2.1] - 2026-12-29
 
 Faster with a long queue and many orders. Nothing changes in what is planned or shown.
