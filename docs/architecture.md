@@ -70,7 +70,7 @@ running instead of opening the same database twice.
 | Tool | Used for | How |
 |---|---|---|
 | [gcode-insight](https://github.com/projectbin07-stack/gcode-insight) v0.4.0 | analysing uploaded `.gcode` / `.gcode.3mf` (time, filament per tool, layers, sliced-for model); the shared printer/material registry | in-process library (`analyze_file`, `load_registry`) |
-| [printfarm-planner](https://github.com/projectbin07-stack/printfarm-planner) v0.6.0 | production planning: greedy plan, local search, live starting state (busy / plate on bed / offline) | in-process library, declared API (`plan`, `improve`, `PrinterState`, `job_from_insight`) |
+| [printfarm-planner](https://github.com/projectbin07-stack/printfarm-planner) v0.6.1 | production planning: greedy plan, local search, live starting state (busy / plate on bed / offline) | in-process library, declared API (`plan`, `improve`, `PrinterState`, `job_from_insight`) |
 | [stl-doctor](https://github.com/projectbin07-stack/stl-doctor) v0.4.0 | checking uploaded `.stl` / model `.3mf` | its CLI entry point called in-process with `--json` |
 | [print-forge](https://github.com/projectbin07-stack/print-forge) | generating batch plates whose `jobs.csv` and 3MF files can be uploaded | file hand-off |
 
@@ -116,19 +116,20 @@ Windows 11, Python 3.11); they depend on the machine, so compare runs on one mac
 
 | Request | 6 printers, 30 orders, 287 plates queued | 12 printers, 120 orders, 1,387 plates queued |
 |---|---|---|
-| Work list (`GET /tasks`, polled) | 38 ms | 219 ms |
-| Order list (`GET /orders`) | 50 ms | 198 ms |
+| Work list (`GET /tasks`, polled) | 40 ms | 223 ms |
+| Order list (`GET /orders`) | 14 ms | 48 ms |
 | Catalogue (`GET /products`) | 1 ms | 3 ms |
 | One order (`GET /orders/{id}`) | 3 ms | 3 ms |
-| Whole plan, greedy only (`POST /plan`, `iterations: 0`) | 0.17 s | 3.8 s |
-| Whole plan with search (`POST /plan`, defaults) | 5.2 s | 9.2 s |
+| Whole plan, greedy only (`POST /plan`, `iterations: 0`) | 0.06 s | 1.1 s |
+| Whole plan with search (`POST /plan`, defaults) | 5.1 s | 6.5 s |
 
 The work list plans only what can start now (at most one plate per job and printer), which is
-why it stays fast while the whole plan grows with the square of the queue. The plan's search
-simulates the whole queue for every candidate, so it runs against a time limit (5 s by
-default) rather than to a fixed number of iterations: with 300 iterations and no limit, the
-1,387-plate plan took minutes. The order list reads each order's jobs and runs separately
-(several queries per order); at a few hundred orders that is the next thing to batch.
+why it stays fast while the whole plan grows with the queue; nearly all of its time is that
+small plan. The plan's search simulates the whole queue for every candidate, so it runs
+against a time limit (5 s by default) rather than to a fixed number of iterations: with 300
+iterations and no limit, the 1,387-plate plan took minutes. The order list loads what every
+order's description needs (lines, products, jobs, files, prints) in a fixed number of queries,
+whatever the number of orders.
 
 ## Simulator
 

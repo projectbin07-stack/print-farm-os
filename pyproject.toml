@@ -31,7 +31,7 @@ dependencies = [
   "cryptography>=42",
   "gcode-insight @ git+https://github.com/projectbin07-stack/gcode-insight@v0.4.0",
   "stl-doctor @ git+https://github.com/projectbin07-stack/stl-doctor@v0.4.0",
-  "printfarm-planner @ git+https://github.com/projectbin07-stack/printfarm-planner@v0.6.0",
+  "printfarm-planner @ git+https://github.com/projectbin07-stack/printfarm-planner@v0.6.1",
 ]
 
 [project.optional-dependencies]

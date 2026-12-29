@@ -792,3 +792,54 @@ def test_queue_changes_move_the_order_over_http(client: TestClient) -> None:  # 
     # A loose job is the order's only production; deleting it leaves nothing to wait for.
     assert client.post(f"{api}/jobs/{jid}/cancel").status_code == 200
     assert client.get(f"{api}/orders/{order['id']}").json()["releasable"] is True
+
+
+def test_the_order_list_is_read_with_a_fixed_number_of_queries(s: Session) -> None:
+    from sqlalchemy import event
+
+    settings_svc.update(s, FARM)
+    pid = add_printer(s)
+    product = clip(s)
+
+    def add_orders(n: int, start: int) -> None:
+        for i in range(start, start + n):
+            o = orders.create(
+                s,
+                orders.OrderInput(
+                    reference=f"SO-{i}",
+                    customer_name=f"Customer {i % 3}",
+                    lines=[
+                        orders.LineInput(30, product_id=product.id),
+                        orders.LineInput(1, description="Delivery", unit_price=5.0),
+                    ],
+                ),
+            )
+            if i % 2 == 0:
+                orders.release(s, o.id)
+
+    def queries() -> int:
+        s.flush()
+        s.expire_all()
+        seen: list[str] = []
+
+        def count(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+            seen.append(statement)
+
+        engine = s.get_bind()
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            listed = orders.describe_all(s)
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        # The list says what the single-order description says.
+        for d in listed:
+            assert d == orders.to_dict(s, orders.get(s, d["id"]))
+        return len(seen)
+
+    add_orders(4, 0)
+    run_seq(s, [st(pid, Activity.PRINTING, "Cable clip"), st(pid, Activity.FINISHED, "Cable clip")])
+    few = queries()
+    add_orders(40, 4)
+    many = queries()
+    assert many == few, (few, many)
+    assert many <= 12
