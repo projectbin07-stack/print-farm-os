@@ -146,6 +146,8 @@ WebSocket API, and the interactive reference is at `/api/docs` on a running serv
 
 | | |
 |---|---|
+| ![To do: the operator's work list](docs/screenshots/todo.png) | ![An order with its lines, production and costing](docs/screenshots/order.png) |
+| ![Product catalogue with cost, suggested price and margin](docs/screenshots/products.png) | ![Dashboard](docs/screenshots/dashboard.png) |
 | ![Production plan](docs/screenshots/plan.png) | ![Analytics](docs/screenshots/analytics.png) |
 | ![Inventory and AMS slots](docs/screenshots/inventory.png) | ![Printers](docs/screenshots/printers.png) |
 
