@@ -335,3 +335,45 @@ def test_scrub_removes_literals_from_a_finished_document_and_keeps_it_valid() ->
     }
     assert r.leaks(json.dumps(out).encode()) == []
     assert document["detail"].startswith("cannot reach 192")  # the input is not changed
+
+
+def test_an_address_at_the_end_of_a_sentence_is_replaced() -> None:
+    out = redactor().text("download failed from 10.11.12.13. Retrying 10.11.12.14...")
+    assert "10.11.12" not in out and out.count("ip-") == 2
+    # A dotted number longer than an address is still not one.
+    assert redactor().text("build 1.2.3.4.5") == "build 1.2.3.4.5"
+
+
+def test_only_version_keys_keep_dotted_numbers() -> None:
+    red = redactor().payload(
+        {"print": {"sw_ver": "01.07.00.00", "cover": "10.0.0.9", "driver_note": "at 10.0.0.8"}}
+    )["print"]
+    assert red["sw_ver"] == "01.07.00.00"
+    assert "10.0.0" not in json.dumps(red)
+
+
+def test_keys_are_recognised_in_any_naming_style() -> None:
+    red = redactor().payload(
+        {
+            "print": {
+                "macAddress": "AA:BB:CC:DD:EE:FF",
+                "ownerId": "418822013",
+                "accountId": "u-55",
+                "amsSn": "00A00B123456789",
+                "user-id": "98765432",
+                "user.id": "alexsample",
+                "accessCode": "hunter22",
+            }
+        }
+    )["print"]
+    text = json.dumps(red)
+    for value in ("AA:BB", "418822013", "u-55", "00A00B123456789", "98765432", "alexsample"):
+        assert value not in text, value
+    assert red["accessCode"] == SECRET_PLACEHOLDER
+
+
+def test_a_value_that_only_looks_like_a_placeholder_is_still_replaced() -> None:
+    red = redactor().payload(
+        {"print": {"hostname": "host-7.myhome.example", "nickname": "user-424242"}}
+    )["print"]
+    assert "myhome" not in json.dumps(red) and "424242" not in json.dumps(red)

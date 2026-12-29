@@ -125,7 +125,7 @@ def main() -> None:
             )
             timed(
                 db,
-                "whole plan with search (GET /plan)",
+                "whole plan with search (POST /plan)",
                 lambda s: planning.plan(s, statuses, now),
                 3,
             )

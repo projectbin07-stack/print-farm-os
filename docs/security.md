@@ -56,10 +56,17 @@ Print Farm OS controls physical machines that heat to 300 °C, so its defaults a
   keep it as you would keep your books. It is not encrypted.
 - A backup never contains printer access codes (they stay in the OS credential store), the API
   token or logs. After restoring on another PC, enter the access codes again.
+- A backup does contain the farm settings, and so the notification webhook URL. A Discord or
+  Slack webhook URL is itself the secret that allows posting to the channel: treat a backup
+  accordingly, and create a new webhook if a backup went somewhere it should not have.
 - `print-farm-os restore` refuses archives with unexpected entries, absolute paths or `..`,
-  archives made by another application, and backups from a newer version. It checks the
-  database's integrity before touching anything, and moves the current data aside
-  (`before-restore-<time>`) instead of deleting it.
+  archives made by another application, incomplete archives, an empty or foreign database, and
+  backups from a newer version. It checks the database before touching anything, and moves the
+  current data aside (`before-restore-<time>`) instead of deleting it. If the current data
+  cannot be moved (on Windows, when another program has one of its files open), everything is
+  put back and the restore reports that nothing was changed.
+- A backup is written under a temporary name and renamed when it is complete, so a backup that
+  failed half-way does not leave a file that looks like one.
 - Before every database upgrade a snapshot is written to `<data dir>/backups` automatically.
 - One server runs per data directory. A second start is refused and told where the first one is
   running, so two processes never write the same database.
@@ -79,7 +86,8 @@ Print Farm OS controls physical machines that heat to 300 °C, so its defaults a
 
 ## Notifications and documents
 
-- A webhook is a URL you choose; events are sent only there. Messages contain event text such as
+- A webhook is a URL you choose; events are sent only there. The log names only its host,
+  never its path, because the path of a Discord or Slack webhook is its secret. Messages contain event text such as
   printer and job names. For a public service such as ntfy.sh, pick a topic name that cannot be
   guessed, because anyone who knows the topic can read it.
 - Quotes and order confirmations are self-contained HTML without scripts. Every value in them is

@@ -169,3 +169,55 @@ def test_send_test_reports_success_and_http_errors(sink: str) -> None:
 
     down = send_test(NotifyConfig(url="http://127.0.0.1:1/hook"), timeout=1)
     assert down["ok"] is False and down["status"] is None and down["error"]
+
+
+class _NotHttp(BaseHTTPRequestHandler):
+    def handle(self) -> None:  # answers with something that is not HTTP
+        self.rfile.readline()
+        self.wfile.write(b"SSH-2.0-OpenSSH_9.6\r\n")
+
+
+def test_the_worker_survives_replies_and_urls_that_are_not_http(sink: str) -> None:
+    server = HTTPServer(("127.0.0.1", 0), _NotHttp)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    bad = f"http://127.0.0.1:{server.server_address[1]}/hook"
+    state = {"cfg": NotifyConfig(url=bad)}
+    n = WebhookNotifier(lambda: state["cfg"], timeout=2)
+    try:
+        n.notify(FAILED)
+        _wait(lambda: n.failed == 1)
+        state["cfg"] = NotifyConfig(url="http://127.0.0.1:1/a b")  # http.client refuses it
+        n.notify(FAILED)
+        _wait(lambda: n.failed == 2)
+        assert n.failed == 2
+        # The thread is still there for the next event.
+        state["cfg"] = NotifyConfig(url=sink)
+        n.notify(FAILED)
+        _wait(lambda: n.sent == 1)
+        assert n.sent == 1
+        assert send_test(NotifyConfig(url=bad), timeout=2)["ok"] is False
+        assert send_test(NotifyConfig(url="http://127.0.0.1:1/a b"), timeout=2)["ok"] is False
+    finally:
+        n.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_close_returns_when_the_queue_is_full() -> None:
+    gate = threading.Event()
+    cfg = NotifyConfig(url="http://127.0.0.1:1/hook")
+
+    def config() -> NotifyConfig:
+        gate.wait(5)  # the worker is stuck on the first event
+        return cfg
+
+    n = WebhookNotifier(lambda: cfg, timeout=1)
+    n._config = config
+    while not n._queue.full():
+        n._queue.put_nowait(FAILED)
+    started = time.monotonic()
+    closer = threading.Thread(target=n.close, daemon=True)
+    closer.start()
+    gate.set()
+    closer.join(10)
+    assert not closer.is_alive() and time.monotonic() - started < 10

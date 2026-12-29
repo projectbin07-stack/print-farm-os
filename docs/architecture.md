@@ -108,6 +108,28 @@ Uploaded files live in `files/` under their hash, with the plate preview that th
 into a `.3mf` or `.gcode` (when there is one) in `files/thumbs/`. TLS pins live in `trust/`,
 snapshots in `backups/`. Logs rotate in `logs/`.
 
+## Performance
+
+`scripts/benchmark.py` builds a throw-away farm and times the services behind the requests the
+interface makes most often. These figures are from one run on a desktop PC (Ryzen 5 3600,
+Windows 11, Python 3.11); they depend on the machine, so compare runs on one machine only.
+
+| Request | 6 printers, 30 orders, 287 plates queued | 12 printers, 120 orders, 1,387 plates queued |
+|---|---|---|
+| Work list (`GET /tasks`, polled) | 38 ms | 219 ms |
+| Order list (`GET /orders`) | 50 ms | 198 ms |
+| Catalogue (`GET /products`) | 1 ms | 3 ms |
+| One order (`GET /orders/{id}`) | 3 ms | 3 ms |
+| Whole plan, greedy only (`POST /plan`, `iterations: 0`) | 0.17 s | 3.8 s |
+| Whole plan with search (`POST /plan`, defaults) | 5.2 s | 9.2 s |
+
+The work list plans only what can start now (at most one plate per job and printer), which is
+why it stays fast while the whole plan grows with the square of the queue. The plan's search
+simulates the whole queue for every candidate, so it runs against a time limit (5 s by
+default) rather than to a fixed number of iterations: with 300 iterations and no limit, the
+1,387-plate plan took minutes. The order list reads each order's jobs and runs separately
+(several queries per order); at a few hundred orders that is the next thing to batch.
+
 ## Simulator
 
 `sim/` is a development tool, not a mock inside the app: each simulated printer is a real TLS MQTT

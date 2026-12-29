@@ -221,3 +221,99 @@ def test_restore_asks_before_replacing_data(
     assert main(["restore", str(out), "--data-dir", str(settings.data_dir)]) == 1
     assert "Nothing was changed" in capsys.readouterr().out
     assert not list(settings.data_dir.glob("before-restore-*"))
+
+
+def _zip_with(tmp_path: Path, settings: Settings, **replace: bytes) -> Path:
+    """A real backup with some members replaced or added."""
+    good = tmp_path / "good.zip"
+    backup.write(settings, good)
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(bad, "w") as out:
+        for name in src.namelist():
+            if name not in replace:
+                out.writestr(name, src.read(name))
+        for name, data in replace.items():
+            out.writestr(name, data)
+    return bad
+
+
+def test_restore_refuses_an_empty_or_foreign_database_before_touching_anything(
+    tmp_path: Path,
+) -> None:
+    settings = make_farm(tmp_path / "data")
+    foreign = tmp_path / "foreign.db"
+    con = sqlite3.connect(foreign)
+    con.execute("CREATE TABLE printers (id INTEGER)")
+    con.commit()
+    con.close()
+    for payload in (b"", foreign.read_bytes()):
+        bad = _zip_with(tmp_path, settings, **{"printfarm.db": payload})
+        with pytest.raises(ServiceError, match="empty or is not a Print Farm OS database"):
+            backup.restore(settings, bad)
+        assert references(settings) == ["SO-1"]
+    assert not list(settings.data_dir.glob("before-restore-*"))
+    assert not list(settings.data_dir.glob(".restore-*"))
+
+
+def test_restore_refuses_an_incomplete_backup(tmp_path: Path) -> None:
+    settings = make_farm(tmp_path / "data")
+    good = tmp_path / "good.zip"
+    backup.write(settings, good)
+    short = tmp_path / "short.zip"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(short, "w") as out:
+        for name in src.namelist():
+            if not name.startswith("files/"):
+                out.writestr(name, src.read(name))
+    with pytest.raises(ServiceError, match="incomplete: it lists 2 files and holds 1"):
+        backup.restore(settings, short)
+
+
+def test_a_backup_that_fails_half_way_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = make_farm(tmp_path / "data")
+    dest = tmp_path / "backup.zip"
+    real = zipfile.ZipFile.write
+
+    def failing(
+        self: zipfile.ZipFile, filename: object, arcname: object = None, **kw: object
+    ) -> None:
+        if str(arcname).startswith("files/"):
+            raise OSError("disk full")
+        real(self, filename, arcname, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", failing)
+    with pytest.raises(OSError, match="disk full"):
+        backup.write(settings, dest)
+    assert not dest.exists() and not list(tmp_path.glob("*.part"))
+
+
+def test_a_restore_that_cannot_move_the_data_puts_everything_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    source = make_farm(tmp_path / "source", reference="FROM-BACKUP")
+    archive = tmp_path / "backup.zip"
+    backup.write(source, archive)
+    settings = make_farm(tmp_path / "data")
+    real = shutil.move
+
+    def locked(src: str, dst: str) -> object:
+        # The files folder is held open by another program, as Windows would report it.
+        if Path(src) == settings.files_dir:
+            raise PermissionError("[WinError 32] the file is being used by another process")
+        return real(src, dst)
+
+    monkeypatch.setattr(shutil, "move", locked)
+    with pytest.raises(ServiceError, match="nothing was changed"):
+        backup.restore(settings, archive)
+    monkeypatch.undo()
+
+    assert references(settings) == ["SO-1"]
+    assert (settings.files_dir / "abc.gcode").exists()
+    assert (settings.trust_dir / "SERIAL.sha256").exists()
+    assert not list(settings.data_dir.glob("before-restore-*"))
+    # With the folder free again the same restore works.
+    backup.restore(settings, archive)
+    assert references(settings) == ["FROM-BACKUP"]

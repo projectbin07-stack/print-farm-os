@@ -84,7 +84,17 @@ _NAME_KEYS = frozenset(
 _CLOUD_ID_KEY = re.compile(
     r"^(task|subtask|project|profile|design|model|job|trouble|order|file|bucket)_?id$|^md5$"
 )
-_VERSION_KEY = re.compile(r"ver")
+# "sw_ver", "version", "ota_new_version_number": but not "cover", "driver_note" or "override".
+_VERSION_KEY = re.compile(r"(^|_)(ver|version)($|_)")
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_SEPARATORS = re.compile(r"[\s.\-]+")
+
+
+def _key_words(key: str) -> str:
+    """A key in lower case with its words separated by underscores, whatever its style:
+    ``macAddress``, ``mac-address`` and ``mac.address`` all read ``mac_address``."""
+    return _SEPARATORS.sub("_", _CAMEL.sub("_", key)).lower()
+
 
 # -- what sensitive values look like --------------------------------------------------------------
 
@@ -97,9 +107,10 @@ _IPV6 = re.compile(
     r"|(?:[0-9A-Fa-f]{1,4}:){1,6}(?::[0-9A-Fa-f]{1,4}){1,6}"
     r")(?![0-9A-Fa-f:])"
 )
-_IPV4 = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])")
+_IPV4 = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)(?!\.\d)")
 _PLACEHOLDER = re.compile(
-    r"^(?:(?:serial|id|name|device|user|ssid|place|ip|host|mac|email)-\d+(?:\.[A-Za-z0-9.]+)?"
+    r"^(?:(?:serial|id|name|device|user|ssid|place|ip|host|mac|email)-\d{1,4}"
+    r"(?:\.gcode\.3mf|\.3mf|\.gcode|\.stl|\.step|\.obj)?"
     r"|[A-Za-z][A-Za-z0-9+.\-]*://url-\d+"
     rf"|{SERIAL_PLACEHOLDER}|{HOST_PLACEHOLDER}|{SECRET_PLACEHOLDER})$"
 )
@@ -250,7 +261,7 @@ class Redactor:
         if isinstance(value, (list, tuple)):
             return [self._walk(v, key, parent) for v in value]
         if isinstance(value, str):
-            return self.text(value, version=bool(key and _VERSION_KEY.search(key.lower())))
+            return self.text(value, version=bool(key and _VERSION_KEY.search(_key_words(key))))
         if isinstance(value, bool) or value is None:
             return value
         if isinstance(value, (int, float)):
@@ -258,7 +269,7 @@ class Redactor:
         return self.text(str(value))
 
     def _category(self, key: str, parent: str | None) -> str | None:
-        k = key.lower()
+        k = _key_words(key)
         if _SECRET_KEY.search(k):
             return "secret"
         if _SERIAL_KEY.search(k):

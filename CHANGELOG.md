@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] - 2026-12-10
+## [0.2.0] - 2026-12-29
 
 The production workflow, from quote to shipped order, and the tools to validate the printer
 integration on real hardware. The Bambu Lab LAN integration is **still not validated on real
@@ -71,6 +71,11 @@ printers**: this release adds a read-only check that makes doing so safe
 
 ### Changed
 
+- **The plan's search has a time limit.** `POST /plan` takes `time_limit_s` (default 5, at most
+  120) and its answer has `search`, which says how many iterations ran and what stopped them.
+  The search simulates the whole queue for every candidate, so without a limit a queue of a
+  few hundred plates took many seconds and one of a thousand took minutes. A plan cut short is
+  still complete; with a long queue it can differ between runs.
 - **Material cost in analytics and the runs CSV** uses the farm's own spool prices for each
   material instead of the single default price per kg. Figures for past periods can differ from
   those 0.1.0 showed.
@@ -86,6 +91,11 @@ printers**: this release adds a read-only check that makes doing so safe
 
 - A job that was cancelled while one of its copies was printing went back to "queued" when
   that copy finished. It now stays cancelled, and the finished copy still counts.
+- The webhook sender stopped for good after a reply that was not HTTP or a URL it could not
+  use, and shutting down could hang once 200 events were waiting. Such deliveries now count as
+  failed, and the test button reports them instead of answering with a server error.
+- A job's priority is limited to ±1,000,000; a larger number was a server error.
+- A customer's email address can be changed from an order.
 
 ## [0.1.0] - 2026-12-09
 

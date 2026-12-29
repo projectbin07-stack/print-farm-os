@@ -11,11 +11,14 @@ unreachable endpoint never delays the live loop. Failures are logged, not retrie
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import json
 import logging
 import queue
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -103,6 +106,18 @@ def deliver(cfg: NotifyConfig, event: dict[str, Any], timeout: float = 5.0) -> i
         return int(resp.status)
 
 
+# What a delivery can raise: the network, a reply that is not HTTP (BadStatusLine), and a URL
+# http.client refuses (InvalidURL) are not all OSError.
+DELIVERY_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError)
+
+
+def _host_of(url: str) -> str:
+    """The scheme and host of a webhook URL for the log. Discord and Slack webhook URLs carry
+    their secret token in the path, so the path is never logged."""
+    parts = urllib.parse.urlsplit(url)
+    return f"{parts.scheme}://{parts.hostname or '?'}"
+
+
 def send_test(cfg: NotifyConfig, timeout: float = 5.0) -> dict[str, Any]:
     """Deliver one clearly-marked test message and report how it went."""
     event = {
@@ -118,9 +133,9 @@ def send_test(cfg: NotifyConfig, timeout: float = 5.0) -> dict[str, Any]:
         status = deliver(cfg, event, timeout)
     except urllib.error.HTTPError as exc:
         return {"ok": False, "status": exc.code, "error": f"HTTP {exc.code} {exc.reason}"}
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except DELIVERY_ERRORS as exc:
         reason = getattr(exc, "reason", None) or exc
-        return {"ok": False, "status": None, "error": str(reason)}
+        return {"ok": False, "status": None, "error": str(reason) or type(exc).__name__}
     return {"ok": True, "status": status, "error": None}
 
 
@@ -144,7 +159,15 @@ class WebhookNotifier:
             log.warning("webhook queue full; dropping event %s", event.get("kind"))
 
     def close(self) -> None:
-        self._queue.put(None)
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            # Shutting down with a full queue: what is waiting is dropped, not delivered.
+            with contextlib.suppress(queue.Empty):
+                while True:
+                    self._queue.get_nowait()
+            with contextlib.suppress(queue.Full):
+                self._queue.put_nowait(None)
         self._thread.join(timeout=self._timeout + 1)
 
     def _run(self) -> None:
@@ -155,6 +178,10 @@ class WebhookNotifier:
             try:
                 deliver(cfg, event, self._timeout)
                 self.sent += 1
-            except (urllib.error.URLError, OSError, ValueError) as exc:
+            except DELIVERY_ERRORS as exc:
                 self.failed += 1
-                log.warning("webhook delivery to %s failed: %s", cfg.url.split("?")[0], exc)
+                log.warning("webhook delivery to %s failed: %s", _host_of(cfg.url), exc)
+            except Exception:
+                # Whatever a server or a URL does, the thread that delivers must outlive it.
+                self.failed += 1
+                log.exception("webhook delivery to %s failed", _host_of(cfg.url))
