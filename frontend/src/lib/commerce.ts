@@ -232,16 +232,17 @@ export interface PricedLine {
 /** The order's money as the server will compute it, for a draft that is not saved yet. */
 export function draftTotals(lines: PricedLine[], agreedTotal: number | null, taxPct: number, taxLabel: string): OrderTotals {
   const priced = lines.filter((l) => l.unit_price != null);
-  const linesNet = priced.reduce((sum, l) => sum + l.quantity * (l.unit_price ?? 0), 0);
+  // As the server does it: each line in whole cents, then the sum; tax rounded once on the net.
+  const linesNet = round2(priced.reduce((sum, l) => sum + round2(l.quantity * (l.unit_price ?? 0)), 0));
   let net = linesNet;
   let adjustment = 0;
   let allPriced = priced.length === lines.length && lines.length > 0;
   if (agreedTotal != null) {
-    net = agreedTotal;
-    adjustment = lines.length > 0 ? agreedTotal - linesNet : 0;
+    net = round2(agreedTotal);
+    adjustment = lines.length > 0 ? net - linesNet : 0;
     allPriced = true;
   }
-  const tax = (net * taxPct) / 100;
+  const tax = round2((net * taxPct) / 100);
   return {
     lines_net: round2(linesNet),
     adjustment: round2(adjustment),

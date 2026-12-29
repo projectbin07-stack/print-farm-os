@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -74,7 +75,7 @@ def _customer(s: Session, name: str, email: str) -> Customer | None:
         c = Customer(name=name, email=email.strip())
         s.add(c)
         s.flush()
-    elif email and not c.email:
+    elif email.strip():
         c.email = email.strip()
     return c
 
@@ -92,8 +93,28 @@ def _check(data: OrderInput) -> None:
             raise ServiceError(f"{name} needs a timezone")
 
 
+def money(value: float) -> float:
+    """An amount in whole cents, halves rounded up (2.5 at 19% is 0.48 tax, not 0.47)."""
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def counts(job: Job) -> bool:
+    """Whether a job is part of its order's production: every job that was not cancelled,
+    and a cancelled one whose finished plates still exist."""
+    return job.status != "cancelled" or job.copies_done > 0
+
+
+def planned_copies(job: Job) -> int:
+    """The plates a job stands for: all of them, or the finished ones once it is cancelled."""
+    return job.copies_done if job.status == "cancelled" else job.copies
+
+
 def active_jobs(line: OrderLine) -> list[Job]:
-    return [j for j in line.jobs if j.status != "cancelled"]
+    return [j for j in line.jobs if counts(j)]
+
+
+def _outstanding(jobs: list[Job]) -> bool:
+    return any(j.status in ACTIVE_JOB and j.copies_done < j.copies for j in jobs)
 
 
 def _sync_lines(s: Session, o: Order, lines: list[LineInput]) -> None:
@@ -130,12 +151,19 @@ def _sync_lines(s: Session, o: Order, lines: list[LineInput]) -> None:
         if target is None:
             target = OrderLine(product_id=li.product_id, quantity=li.quantity)
             o.lines.append(target)
-        elif active_jobs(target) and (
-            target.product_id != li.product_id or target.quantity != li.quantity
-        ):
+        elif active_jobs(target) and target.product_id != li.product_id:
+            raise Conflict(
+                f"line {target.description!r} has plates in production or printed; "
+                "its product cannot change. Add another line instead"
+            )
+        elif target.quantity != li.quantity and any(j.status != "cancelled" for j in target.jobs):
             raise Conflict(
                 f"line {target.description!r} is in production; change its jobs in the queue, "
                 "or cancel them before changing the product or the quantity"
+            )
+        elif li.quantity < parts_done(target):
+            raise Conflict(
+                f"{parts_done(target)} parts of line {target.description!r} are already printed"
             )
         target.product_id = li.product_id
         target.description = description
@@ -198,12 +226,39 @@ def update(s: Session, order_id: int, data: OrderInput) -> Order:
     return o
 
 
+def _check_transition(o: Order, status: str) -> None:
+    """Refuse a status an operator asks for that the order's production contradicts."""
+    waiting = sum(j.copies - j.copies_done for j in o.jobs if j.status in ACTIVE_JOB)
+    plates = f"{waiting} plate{'' if waiting == 1 else 's'}"
+    if status == "quote":
+        if o.status != "open" or any(counts(j) for j in o.jobs):
+            raise Conflict("only an open order with nothing in production can become a quote")
+    elif o.status == "quote" and status not in ("open", "cancelled"):
+        raise Conflict("this is still a quote: set it to open once the customer accepts it")
+    elif o.status == "cancelled" and status != "open":
+        raise Conflict(f"order {o.reference} is cancelled: reopen it first")
+    elif status in ("ready", "shipped") and waiting:
+        raise Conflict(
+            f"order {o.reference} still has {plates} to print; "
+            "wait for them or cancel its jobs in the queue"
+        )
+
+
 def set_status(s: Session, order_id: int, status: str) -> Order:
+    """Set the status an operator chose. ``refresh_status`` then follows production."""
     if status not in STATUSES:
         raise ServiceError(f"status must be one of {STATUSES}")
     o = get(s, order_id)
     if o.status == status:
         return o
+    _check_transition(o, status)
+    _move(s, o, status)
+    if status in ("open", "in_production"):
+        refresh_status(s, o)
+    return o
+
+
+def _move(s: Session, o: Order, status: str) -> None:
     o.status = status
     if status == "cancelled":
         # Its plates leave the queue. A copy that is printing right now runs to its end.
@@ -216,7 +271,6 @@ def set_status(s: Session, order_id: int, status: str) -> Order:
         f"Order {o.reference} is {'a quote' if status == 'quote' else status.replace('_', ' ')}",
         data={"order_id": o.id, "status": status},
     )
-    return o
 
 
 def delete(s: Session, order_id: int) -> None:
@@ -231,9 +285,23 @@ def delete(s: Session, order_id: int) -> None:
     s.delete(o)
 
 
+def needs_release(line: OrderLine) -> bool:
+    """A product line with parts still to make and nothing in the queue to make them."""
+    return (
+        line.product_id is not None
+        and not _outstanding(line.jobs)
+        and parts_done(line) < line.quantity
+    )
+
+
+def parts_to_release(line: OrderLine) -> int:
+    return line.quantity - parts_done(line)
+
+
 def unreleased(o: Order) -> list[OrderLine]:
-    """Product lines that have no jobs in the queue or done yet."""
-    return [line for line in o.lines if line.product_id is not None and not active_jobs(line)]
+    """Product lines that still need plates queued: never released, or their job was
+    cancelled before every part was printed."""
+    return [line for line in o.lines if needs_release(line)]
 
 
 def release(s: Session, order_id: int) -> Order:
@@ -253,7 +321,7 @@ def release(s: Session, order_id: int) -> Order:
             problems.append(f"the product of line {line.description!r} no longer exists")
         elif p.file_id is None and p.print_time_min is None:
             problems.append(f"{p.name} has neither a sliced file nor a print time")
-        elif costing.plates_needed(line.quantity, p.parts_per_plate) > 1000:
+        elif costing.plates_needed(parts_to_release(line), p.parts_per_plate) > 1000:
             problems.append(f"{line.quantity} x {p.name} is more than 1000 plates; split the line")
     if problems:
         raise Conflict("; ".join(problems))
@@ -267,7 +335,7 @@ def release(s: Session, order_id: int) -> Order:
                 file_id=p.file_id,
                 order_id=o.id,
                 order_line_id=line.id,
-                copies=costing.plates_needed(line.quantity, p.parts_per_plate),
+                copies=costing.plates_needed(parts_to_release(line), p.parts_per_plate),
                 parts_per_plate=p.parts_per_plate,
                 due_at=o.due_at,
                 print_time_min=p.print_time_min,
@@ -289,11 +357,11 @@ def release(s: Session, order_id: int) -> Order:
 
 
 def progress(o: Order) -> dict[str, int]:
-    active = [j for j in o.jobs if j.status != "cancelled"]
+    active = [j for j in o.jobs if counts(j)]
     product_lines = [line for line in o.lines if line.product_id is not None]
     return {
         "jobs": len(active),
-        "copies": sum(j.copies for j in active),
+        "copies": sum(planned_copies(j) for j in active),
         "copies_done": sum(j.copies_done for j in active),
         "parts": sum(line.quantity for line in product_lines),
         "parts_done": sum(parts_done(line) for line in product_lines),
@@ -306,37 +374,47 @@ def parts_done(line: OrderLine) -> int:
 
 
 def refresh_status(s: Session, o: Order) -> None:
-    """Move an order forward automatically as its jobs progress (never backwards past ready)."""
+    """Make an order's status follow its jobs: in production once a plate prints, ready when
+    every plate is done, and back out of ready when plates are queued for it again."""
     if o.status in ("quote", "shipped", "cancelled"):
         return
     p = progress(o)
-    if p["copies"] and p["copies_done"] >= p["copies"] and not unreleased(o):
-        if o.status != "ready":
-            set_status(s, o.id, "ready")
-    elif o.status == "open" and (p["copies_done"] or any(j.status == "printing" for j in o.jobs)):
-        set_status(s, o.id, "in_production")
+    waiting = _outstanding(o.jobs)
+    started = bool(p["copies_done"]) or any(j.status == "printing" for j in o.jobs)
+    if p["copies"] and not waiting and not unreleased(o):
+        target = "ready"
+    elif o.status == "ready" and not waiting:
+        target = "ready"  # marked ready by hand, with nothing to print
+    elif started:
+        target = "in_production"
+    else:
+        target = "open" if o.status == "ready" else o.status
+    if target != o.status:
+        _move(s, o, target)
 
 
 def totals(o: Order, fs: settings_svc.FarmSettings) -> dict[str, Any]:
+    # Every line is rounded to cents and the lines are added up, so the figures on the
+    # printed document add up too; tax is rounded once, on the net.
     priced = [line for line in o.lines if line.unit_price is not None]
-    lines_net = sum(line.quantity * (line.unit_price or 0.0) for line in priced)
+    lines_net = money(sum(money(line.quantity * (line.unit_price or 0.0)) for line in priced))
     all_priced = len(priced) == len(o.lines)
     if o.price is not None:
-        net, adjustment = o.price, (o.price - lines_net if o.lines else 0.0)
+        net, adjustment = money(o.price), (money(o.price) - lines_net if o.lines else 0.0)
         all_priced = True
     else:
         net, adjustment = lines_net, 0.0
         all_priced = all_priced and bool(o.lines)
     pct = o.tax_pct if o.tax_pct is not None else fs.tax_pct
-    tax = net * pct / 100.0
+    tax = money(net * pct / 100.0)
     return {
-        "lines_net": round(lines_net, 2),
-        "adjustment": round(adjustment, 2),
-        "net": round(net, 2),
+        "lines_net": lines_net,
+        "adjustment": money(adjustment),
+        "net": net,
         "tax_pct": pct,
         "tax_label": fs.tax_label,
-        "tax": round(tax, 2),
-        "gross": round(net + tax, 2),
+        "tax": tax,
+        "gross": money(net + tax),
         "priced": all_priced,
     }
 
@@ -353,22 +431,26 @@ def _line_dict(
     per_plate = jobs[0].parts_per_plate if jobs else (p.parts_per_plate if p else None)
     unit_cost: float | None = None
     cost: float | None = None
-    if jobs:
+    # Plates still to queue: the whole line, or what a cancelled job left unprinted.
+    to_release = (
+        costing.plates_needed(parts_to_release(line), p.parts_per_plate)
+        if p is not None and needs_release(line)
+        else 0
+    )
+    if jobs or p is not None:
         plate_costs = [costing.plate_cost(_job_plate(j), fs, prices)["total"] for j in jobs]
-        if all(c is not None for c in plate_costs):
-            cost = sum(j.copies * (c or 0.0) for j, c in zip(jobs, plate_costs, strict=True))
-    elif p is not None:
-        one = costing.plate_cost(product_svc.plate(p), fs, prices)["total"]
-        if one is not None:
-            cost = costing.plates_needed(line.quantity, p.parts_per_plate) * one
+        one: float | None = 0.0
+        if to_release and p is not None:
+            one = costing.plate_cost(product_svc.plate(p), fs, prices)["total"]
+        if one is not None and all(c is not None for c in plate_costs):
+            cost = to_release * one + sum(
+                planned_copies(j) * (c or 0.0) for j, c in zip(jobs, plate_costs, strict=True)
+            )
     if cost is not None:
         unit_cost = round(cost / line.quantity, 4)
-    if jobs:
-        plates: int | None = sum(j.copies for j in jobs)
-    elif p is not None:
-        plates = costing.plates_needed(line.quantity, p.parts_per_plate)
-    else:
-        plates = None
+    plates: int | None = None
+    if jobs or p is not None:
+        plates = to_release + sum(planned_copies(j) for j in jobs)
     return {
         "id": line.id,
         "product_id": line.product_id,
@@ -377,15 +459,14 @@ def _line_dict(
         "description": line.description,
         "quantity": line.quantity,
         "unit_price": line.unit_price,
-        "amount": round(line.quantity * line.unit_price, 2)
-        if line.unit_price is not None
-        else None,
+        "amount": money(line.quantity * line.unit_price) if line.unit_price is not None else None,
         "parts_per_plate": per_plate,
         "plates": plates,
+        "plates_to_release": to_release,
         "plates_done": sum(j.copies_done for j in jobs),
         "parts_done": parts_done(line),
         "job_ids": [j.id for j in jobs],
-        "released": bool(jobs),
+        "released": bool(jobs) and not needs_release(line),
         "unit_cost": unit_cost,
         "cost": round(cost, 2) if cost is not None else None,
     }
@@ -426,7 +507,7 @@ def to_dict(
     lines = [_line_dict(line, fs, prices) for line in o.lines]
     money = totals(o, fs)
     # Production cost: the lines, plus plates queued for the order without a line.
-    loose = [j for j in o.jobs if j.status != "cancelled" and j.order_line_id is None]
+    loose = [j for j in o.jobs if counts(j) and j.order_line_id is None]
     loose_costs = [costing.plate_cost(_job_plate(j), fs, prices)["total"] for j in loose]
     product_lines = [line for line in lines if line["product_id"] is not None]
     complete = all(line["cost"] is not None for line in product_lines) and all(
@@ -437,7 +518,7 @@ def to_dict(
     if complete and has_production:
         estimated = round(
             sum(line["cost"] or 0.0 for line in product_lines)
-            + sum(j.copies * (c or 0.0) for j, c in zip(loose, loose_costs, strict=True)),
+            + sum(planned_copies(j) * (c or 0.0) for j, c in zip(loose, loose_costs, strict=True)),
             2,
         )
     actual, runs = _actual(s, o, fs, prices)

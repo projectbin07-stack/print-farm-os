@@ -365,6 +365,24 @@ describe('draftTotals', () => {
     });
   });
 
+  it('rounds halves up and keeps net + tax = gross, like the server', () => {
+    const a = draftTotals([{ quantity: 1, unit_price: 2.5 }], null, 19, 'VAT');
+    expect([a.net, a.tax, a.gross]).toEqual([2.5, 0.48, 2.98]);
+    const b = draftTotals([{ quantity: 1, unit_price: 1.5 }], null, 21, 'VAT');
+    expect([b.net, b.tax, b.gross]).toEqual([1.5, 0.32, 1.82]);
+    // Lines are rounded one by one, so what is shown adds up.
+    const c = draftTotals(
+      [
+        { quantity: 3, unit_price: 0.125 },
+        { quantity: 3, unit_price: 0.125 },
+      ],
+      null,
+      0,
+      'Tax',
+    );
+    expect([c.lines_net, c.net]).toEqual([0.76, 0.76]);
+  });
+
   it('shows an agreed total as a discount or surcharge against the lines', () => {
     const t = draftTotals(lines, 1200, 18, 'GST');
     expect([t.lines_net, t.adjustment, t.net, t.tax, t.gross]).toEqual([1350, -150, 1200, 216, 1416]);

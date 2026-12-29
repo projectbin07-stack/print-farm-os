@@ -3024,6 +3024,8 @@
      },
      "priority": {
       "type": "integer",
+      "maximum": 1000000.0,
+      "minimum": -1000000.0,
       "title": "Priority",
       "default": 0
      },
@@ -3084,11 +3086,17 @@
       "default": ""
      },
      "parts_per_plate": {
-      "type": "integer",
-      "minimum": 1.0,
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Parts Per Plate",
-      "description": "sellable parts one plate yields",
-      "default": 1
+      "description": "sellable parts one plate yields (1 for a new job; unchanged on update)"
      }
     },
     "additionalProperties": false,

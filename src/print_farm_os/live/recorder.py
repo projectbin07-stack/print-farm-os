@@ -139,6 +139,26 @@ def _finish_run(
         orders.refresh_status(s, job.order)
 
 
+def _plate_of_this_print_was_cleared(s: Session, p: Printer, task_name: str | None) -> bool:
+    """Whether the last thing an operator said about this bed is that the plate of the print
+    the printer still reports as finished was taken off."""
+    if not p.bed_clear or not task_name:
+        return False
+    last = s.scalar(
+        select(Event)
+        .where(
+            Event.printer_id == p.id,
+            Event.kind.in_(("printer.bed_cleared", "printer.bed_occupied")),
+        )
+        .order_by(Event.id.desc())
+    )
+    return (
+        last is not None
+        and last.kind == "printer.bed_cleared"
+        and (last.data or {}).get("task_name") == task_name
+    )
+
+
 def record_transition(
     s: Session,
     before: PrinterStatus | None,
@@ -213,7 +233,8 @@ def record_transition(
         last = s.scalar(
             select(PrintRun).where(PrintRun.printer_id == p.id).order_by(PrintRun.id.desc())
         )
-        if last is None or (after.task_name or "") != last.task_name:
+        unrecorded = last is None or (after.task_name or "") != last.task_name
+        if unrecorded and not _plate_of_this_print_was_cleared(s, p, after.task_name):
             p.bed_clear = False
 
     if act in ACTIVE:

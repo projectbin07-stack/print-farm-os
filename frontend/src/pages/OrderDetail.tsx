@@ -271,7 +271,7 @@ function OrderDetail({ oid }: { oid: number }) {
   const pickable = (productsQ.data ?? []).filter((p) => p.active);
   const actions = orderActions(order);
   const unreleased = order.lines.filter((l) => l.product_id != null && !l.released);
-  const unreleasedPlates = unreleased.reduce((n, l) => n + (l.plates ?? 0), 0);
+  const unreleasedPlates = unreleased.reduce((n, l) => n + (l.plates_to_release ?? l.plates ?? 0), 0);
 
   const setField = <K extends keyof OrderDraft>(k: K, v: OrderDraft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d));
   const setLine = (key: string, patch: Partial<DraftLine>) =>

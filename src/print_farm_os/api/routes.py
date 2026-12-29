@@ -216,7 +216,10 @@ def bed_clear(
     Printers report "finished" until their next print and cannot tell that the bed is empty,
     so an operator says so; the planner and the task board use it.
     """
-    p = printer_svc.set_bed_clear(s, printer_id, body.clear)
+    status = state(request).hub.statuses().get(printer_id)
+    p = printer_svc.set_bed_clear(
+        s, printer_id, body.clear, task_name=status.task_name if status else None
+    )
     s.commit()
     state(request).hub.printer_changed(printer_id)
     return _printer_out(request, s, p)
@@ -341,17 +344,32 @@ def get_job(job_id: int, s: Session = DB) -> dict[str, Any]:
 
 @router.put("/jobs/{job_id}", tags=["jobs"])
 def update_job(job_id: int, body: schemas.JobBody, s: Session = DB) -> dict[str, Any]:
-    return job_svc.to_dict(job_svc.update(s, job_id, job_svc.JobInput(**body.model_dump())))
+    job = job_svc.update(s, job_id, job_svc.JobInput(**body.model_dump()))
+    _order_follows(s, job.order_id)
+    return job_svc.to_dict(job)
 
 
 @router.post("/jobs/{job_id}/cancel", tags=["jobs"])
 def cancel_job(job_id: int, s: Session = DB) -> dict[str, Any]:
-    return job_svc.to_dict(job_svc.cancel(s, job_id))
+    job = job_svc.cancel(s, job_id)
+    _order_follows(s, job.order_id)
+    return job_svc.to_dict(job)
 
 
 @router.delete("/jobs/{job_id}", status_code=204, tags=["jobs"])
 def delete_job(job_id: int, s: Session = DB) -> None:
+    order_id = job_svc.get(s, job_id).order_id
     job_svc.delete(s, job_id)
+    _order_follows(s, order_id)
+
+
+def _order_follows(s: Session, order_id: int | None) -> None:
+    """A change to a job in the queue can change what its order's status should be."""
+    if order_id is not None:
+        s.flush()
+        order = orders.get(s, order_id)
+        s.refresh(order)
+        orders.refresh_status(s, order)
 
 
 @router.get("/tasks", tags=["jobs"])

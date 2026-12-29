@@ -94,6 +94,8 @@ export interface SalesOrderLine {
   parts_per_plate: number | null;
   /** Plates the line needs (or has queued); null for a line without a product. */
   plates: number | null;
+  /** Plates still to queue: the whole line, or what a cancelled job left unprinted. */
+  plates_to_release?: number;
   plates_done: number;
   parts_done: number;
   /** Jobs producing this line that are not cancelled. */

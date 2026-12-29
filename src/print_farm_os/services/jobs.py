@@ -30,7 +30,8 @@ class JobInput:
     materials: list[str] = field(default_factory=list)
     printer_models: list[str] = field(default_factory=list)
     notes: str = ""
-    parts_per_plate: int = 1
+    # None: one part per plate for a new job, and unchanged when a job is updated.
+    parts_per_plate: int | None = None
     order_line_id: int | None = None
 
 
@@ -53,8 +54,10 @@ def _validate(s: Session, data: JobInput) -> None:
         raise ServiceError("name must be 1-128 characters")
     if not 1 <= data.copies <= 1000:
         raise ServiceError("copies must be 1-1000")
-    if not 1 <= data.parts_per_plate <= 100_000:
+    if data.parts_per_plate is not None and not 1 <= data.parts_per_plate <= 100_000:
         raise ServiceError("parts_per_plate must be 1-100000")
+    if not -1_000_000 <= data.priority <= 1_000_000:
+        raise ServiceError("priority must be between -1000000 and 1000000")
     if data.file_id is not None:
         file_svc.get(s, data.file_id)
     if data.order_id is not None and s.get(Order, data.order_id) is None:
@@ -89,7 +92,7 @@ def create(s: Session, data: JobInput) -> Job:
         materials=list(data.materials),
         printer_models=[printer_spec(k).key for k in data.printer_models],  # type: ignore[union-attr]
         notes=data.notes,
-        parts_per_plate=data.parts_per_plate,
+        parts_per_plate=data.parts_per_plate or 1,
         order_line_id=data.order_line_id,
     )
     s.add(job)
@@ -103,6 +106,11 @@ def update(s: Session, job_id: int, data: JobInput) -> Job:
     _validate(s, data)
     if data.copies < job.copies_done:
         raise ServiceError(f"{job.copies_done} copies are already done")
+    if job.order_line_id is not None and data.order_id != job.order_id:
+        raise Conflict(
+            "this job makes a line of its order and cannot move to another one; "
+            "cancel it and release the line again"
+        )
     job.name = data.name.strip()
     job.file_id = data.file_id
     job.order_id = data.order_id
@@ -114,7 +122,8 @@ def update(s: Session, job_id: int, data: JobInput) -> Job:
     job.materials = list(data.materials)
     job.printer_models = list(data.printer_models)
     job.notes = data.notes
-    job.parts_per_plate = data.parts_per_plate
+    if data.parts_per_plate is not None:
+        job.parts_per_plate = data.parts_per_plate
     if job.status == "done" and job.copies_done < job.copies:
         job.status = "queued"
     return job

@@ -291,3 +291,31 @@ def test_a_simulators_connection_is_marked_once_it_says_what_it_is(s: Session) -
     s.flush()
     s.expire_all()
     assert connected() == {pid: True, other: False}
+
+
+def test_a_confirmed_plate_stays_cleared_when_the_same_finished_print_is_seen_again(
+    s: Session,
+) -> None:
+    from print_farm_os.services import printers as printer_svc
+
+    # A printer first seen sitting on a print made before the app knew it.
+    pid = add_printer(s)
+    record_transition(s, None, st(pid, Activity.FINISHED, "old-print"), T0)
+    assert bed(s, pid) is False
+    printer_svc.set_bed_clear(s, pid, True, task_name="old-print")
+
+    # The link drops and comes back (or the app restarts): the printer still says the same.
+    offline = PrinterStatus(pid, link=Link.OFFLINE)
+    record_transition(s, st(pid, Activity.FINISHED, "old-print"), offline, T0)
+    record_transition(s, offline, st(pid, Activity.FINISHED, "old-print"), T0)
+    record_transition(s, None, st(pid, Activity.FINISHED, "old-print"), T0)
+    assert bed(s, pid) is True
+
+    # Another print finished meanwhile: that plate is on the bed.
+    record_transition(s, None, st(pid, Activity.FINISHED, "made-while-away"), T0)
+    assert bed(s, pid) is False
+    # An operator who says the plate is on the bed is not overruled either.
+    printer_svc.set_bed_clear(s, pid, True, task_name="made-while-away")
+    printer_svc.set_bed_clear(s, pid, False)
+    record_transition(s, None, st(pid, Activity.FINISHED, "made-while-away"), T0)
+    assert bed(s, pid) is False

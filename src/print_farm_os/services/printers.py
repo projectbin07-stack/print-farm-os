@@ -138,8 +138,15 @@ def delete(s: Session, secrets: SecretStore, printer_id: int) -> None:
     s.delete(p)
 
 
-def set_bed_clear(s: Session, printer_id: int, clear: bool, by: str = "") -> Printer:
-    """Record that an operator removed the plate (or, to undo, that one is on the bed)."""
+def set_bed_clear(
+    s: Session, printer_id: int, clear: bool, by: str = "", task_name: str | None = None
+) -> Printer:
+    """Record that an operator removed the plate (or, to undo, that one is on the bed).
+
+    ``task_name`` is the print the printer reports as finished at that moment. The recorder
+    reads it back, so the same finished print seen again after a reconnect or a restart does
+    not put the plate back on the bed.
+    """
     p = get(s, printer_id)
     if p.bed_clear != clear:
         p.bed_clear = clear
@@ -151,6 +158,7 @@ def set_bed_clear(s: Session, printer_id: int, clear: bool, by: str = "") -> Pri
             if clear
             else f"Plate marked as on the bed of {p.name}{who}",
             printer_id=p.id,
+            data={"task_name": task_name} if clear and task_name else None,
         )
     return p
 

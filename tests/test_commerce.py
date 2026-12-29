@@ -571,3 +571,224 @@ def test_orders_created_the_0_1_0_way_still_work(client: TestClient) -> None:  #
     assert order["progress"]["jobs"] == 1 and order["costing"]["complete"] is True
     assert order["costing"]["estimated_cost"] == pytest.approx(0.2)  # 10 g at the default 20/kg
     assert order["releasable"] is False
+
+
+# -- regressions found in the 0.2.0 review ------------------------------------------------------
+
+
+def priced(s: Session, net_lines: list[tuple[int, float]], tax: float) -> dict[str, Any]:
+    lines = [
+        orders.LineInput(q, description=f"charge {i}", unit_price=p)
+        for i, (q, p) in enumerate(net_lines)
+    ]
+    reference = f"R-{len(orders.list_all(s))}"
+    o = orders.create(s, orders.OrderInput(reference=reference, tax_pct=tax, lines=lines))
+    return orders.to_dict(s, o)
+
+
+def test_money_is_rounded_half_up_and_the_figures_add_up(s: Session) -> None:
+    # 2.50 at 19% is 0.475: 0.48, where binary floats gave 0.47 and a gross of 2.98.
+    t = priced(s, [(1, 2.5)], 19.0)["totals"]
+    assert (t["net"], t["tax"], t["gross"]) == (2.5, 0.48, 2.98)
+    t = priced(s, [(1, 1.5)], 21.0)["totals"]
+    assert (t["net"], t["tax"], t["gross"]) == (1.5, 0.32, 1.82)
+    # Lines are rounded one by one and then added, so the printed lines add up to the net.
+    d = priced(s, [(3, 0.125), (3, 0.125)], 0.0)
+    assert [line["amount"] for line in d["lines"]] == [0.38, 0.38]
+    assert d["totals"]["lines_net"] == d["totals"]["net"] == 0.76
+    for cents in range(100, 20_000, 50):
+        net = cents / 100
+        t = priced(s, [(1, net)], 19.0)["totals"]
+        assert round(t["net"] + t["tax"], 2) == t["gross"], net
+        assert abs(t["tax"] - net * 0.19) <= 0.005 + 1e-9, net
+
+
+def released(s: Session, qty: int = 10, per_plate: int = 4) -> tuple[Any, Any]:
+    p = clip(s, parts_per_plate=per_plate)
+    o = orders.create(
+        s, orders.OrderInput(reference="SO-9", lines=[orders.LineInput(qty, product_id=p.id)])
+    )
+    orders.release(s, o.id)
+    return o, o.jobs[0]
+
+
+def as_input(job: Any, **changes: Any) -> job_svc.JobInput:
+    data: dict[str, Any] = {
+        "name": job.name,
+        "file_id": job.file_id,
+        "order_id": job.order_id,
+        "copies": job.copies,
+        "priority": job.priority,
+        "print_time_min": job.print_time_min,
+        "materials": list(job.materials),
+    }
+    data.update(changes)
+    return job_svc.JobInput(**data)
+
+
+def test_editing_a_released_job_keeps_its_parts_per_plate(s: Session) -> None:
+    o, job = released(s)
+    assert (job.copies, job.parts_per_plate) == (3, 4)
+    # The queue's edit form does not send parts_per_plate.
+    job_svc.update(s, job.id, as_input(job, priority=5))
+    assert job.parts_per_plate == 4
+    job.copies_done, job.status = 3, "done"
+    assert orders.to_dict(s, o)["progress"]["parts_done"] == 10
+    # It can still be set on purpose.
+    job_svc.update(s, job.id, as_input(job, parts_per_plate=2))
+    assert job.parts_per_plate == 2
+
+
+def test_a_line_job_cannot_move_to_another_order_and_priority_is_bounded(s: Session) -> None:
+    o, job = released(s)
+    other = orders.create(s, orders.OrderInput(reference="SO-10"))
+    with pytest.raises(Conflict, match="cannot move"):
+        job_svc.update(s, job.id, as_input(job, order_id=other.id))
+    with pytest.raises(ServiceError, match="priority"):
+        job_svc.update(s, job.id, as_input(job, priority=10**30))
+    assert job.order_id == o.id
+
+
+def test_a_ready_order_goes_back_into_production_when_more_is_released(s: Session) -> None:
+    o, job = released(s)
+    job.copies_done, job.status = 3, "done"
+    orders.refresh_status(s, o)
+    assert o.status == "ready"
+
+    gear = clip(s, name="Gear", sku="GEAR", parts_per_plate=1)
+    d = orders.to_dict(s, o)
+    lines = [
+        orders.LineInput(line["quantity"], id=line["id"], product_id=line["product_id"])
+        for line in d["lines"]
+    ]
+    orders.update(
+        s,
+        o.id,
+        orders.OrderInput(
+            reference="SO-9", lines=[*lines, orders.LineInput(2, product_id=gear.id)]
+        ),
+    )
+    orders.release(s, o.id)
+    assert o.status == "in_production"  # not "ready" with two plates in the queue
+    from print_farm_os.services import tasks
+
+    assert not [t for t in tasks.build(s, {}, T0)["tasks"] if t["kind"] == "ship_order"]
+
+    # Raising the copies of a finished job does the same.
+    for j in o.jobs:
+        j.copies_done, j.status = j.copies, "done"
+    orders.refresh_status(s, o)
+    assert o.status == "ready"
+    job_svc.update(s, job.id, as_input(job, copies=4))
+    orders.refresh_status(s, o)
+    assert job.status == "queued" and o.status == "in_production"
+
+
+def test_status_changes_follow_rules(s: Session) -> None:
+    q = quote(s)
+    for status in ("ready", "shipped", "in_production"):
+        with pytest.raises(Conflict, match="still a quote"):
+            orders.set_status(s, q.id, status)
+    orders.set_status(s, q.id, "open")
+    orders.set_status(s, q.id, "quote")  # nothing in production yet: it can be a quote again
+    orders.set_status(s, q.id, "open")
+    orders.release(s, q.id)
+    with pytest.raises(Conflict, match="nothing in production"):
+        orders.set_status(s, q.id, "quote")
+    for status in ("ready", "shipped"):
+        with pytest.raises(Conflict, match="still has 5 plates to print"):
+            orders.set_status(s, q.id, status)
+    assert q.status == "open" and all(j.status == "queued" for j in q.jobs)
+
+    orders.set_status(s, q.id, "cancelled")
+    with pytest.raises(Conflict, match="reopen it first"):
+        orders.set_status(s, q.id, "shipped")
+    orders.set_status(s, q.id, "open")
+    assert q.status == "open"
+
+    # An order with nothing to print can be marked ready and shipped by hand.
+    stock = orders.create(s, orders.OrderInput(reference="STOCK-1"))
+    orders.set_status(s, stock.id, "ready")
+    orders.refresh_status(s, stock)
+    assert stock.status == "ready"
+    orders.set_status(s, stock.id, "shipped")
+
+
+def test_a_cancelled_job_keeps_its_finished_plates_and_the_rest_is_released_again(
+    s: Session,
+) -> None:
+    settings_svc.update(s, FARM)
+    o, job = released(s)  # 10 parts, 4 per plate: 3 plates
+    job.copies_done = 2
+    job_svc.cancel(s, job.id)
+    s.refresh(o)
+    orders.refresh_status(s, o)
+
+    d = orders.to_dict(s, o)
+    line = d["lines"][0]
+    assert line["parts_done"] == 8 and line["plates_done"] == 2
+    assert line["released"] is False and d["releasable"] is True
+    assert (line["plates"], line["plates_to_release"]) == (3, 1)
+    assert d["progress"]["parts_done"] == 8 and o.status == "in_production"
+    # Fewer parts than are printed is refused; exactly those ends the line.
+    with pytest.raises(Conflict, match="8 parts"):
+        orders.update(
+            s,
+            o.id,
+            orders.OrderInput(
+                reference="SO-9",
+                lines=[orders.LineInput(7, id=line["id"], product_id=line["product_id"])],
+            ),
+        )
+
+    orders.release(s, o.id)
+    again = [j for j in o.jobs if j.status == "queued"]
+    assert [(j.copies, j.parts_per_plate) for j in again] == [(1, 4)]  # only the 2 parts left
+    again[0].copies_done, again[0].status = 1, "done"
+    orders.refresh_status(s, o)
+    d = orders.to_dict(s, o)
+    assert (
+        o.status == "ready" and d["lines"][0]["parts_done"] == 10 and d["lines"][0]["plates"] == 3
+    )
+
+    # A job cancelled before anything printed leaves no trace on the line.
+    o2 = orders.create(
+        s,
+        orders.OrderInput(
+            reference="SO-11", lines=[orders.LineInput(4, product_id=o.lines[0].product_id)]
+        ),
+    )
+    orders.release(s, o2.id)
+    job_svc.cancel(s, o2.jobs[0].id)
+    s.refresh(o2)
+    line2 = orders.to_dict(s, o2)["lines"][0]
+    assert line2["job_ids"] == [] and line2["plates"] == line2["plates_to_release"] == 1
+
+
+def test_queue_changes_move_the_order_over_http(client: TestClient) -> None:  # noqa: F811
+    api = "/api/v1"
+    pid = client.post(
+        f"{api}/products",
+        json={"name": "Clip", "parts_per_plate": 4, "print_time_min": 30, "materials": ["PLA"]},
+    ).json()["id"]
+    order = client.post(
+        f"{api}/orders", json={"reference": "SO-1", "lines": [{"product_id": pid, "quantity": 10}]}
+    ).json()
+    order = client.post(f"{api}/orders/{order['id']}/release").json()
+    (jid,) = order["job_ids"]
+    job = client.get(f"{api}/jobs/{jid}").json()
+    assert job["parts_per_plate"] == 4
+
+    # The queue's form: no parts_per_plate in the body.
+    body = {k: job[k] for k in ("name", "order_id", "copies", "print_time_min", "materials")}
+    edited = client.put(f"{api}/jobs/{jid}", json={**body, "priority": 3})
+    assert edited.status_code == 200 and edited.json()["parts_per_plate"] == 4
+    assert client.put(f"{api}/jobs/{jid}", json={**body, "priority": 1e30}).status_code == 422
+    assert (
+        client.post(f"{api}/orders/{order['id']}/status", json={"status": "shipped"}).status_code
+        == 409
+    )
+
+    # A loose job is the order's only production; deleting it leaves nothing to wait for.
+    assert client.post(f"{api}/jobs/{jid}/cancel").status_code == 200
+    assert client.get(f"{api}/orders/{order['id']}").json()["releasable"] is True

@@ -43,14 +43,18 @@ class JobBody(_Body):
     file_id: int | None = None
     order_id: int | None = None
     copies: int = Field(default=1, ge=1, le=1000)
-    priority: int = 0
+    priority: int = Field(default=0, ge=-1_000_000, le=1_000_000)
     due_at: datetime | None = None
     print_time_min: float | None = None
     filament_g: float | None = Field(default=None, description="grams per copy, if no file")
     materials: list[str] = []
     printer_models: list[str] = []
     notes: str = ""
-    parts_per_plate: int = Field(default=1, ge=1, description="sellable parts one plate yields")
+    parts_per_plate: int | None = Field(
+        default=None,
+        ge=1,
+        description="sellable parts one plate yields (1 for a new job; unchanged on update)",
+    )
 
 
 class SpoolBody(_Body):
